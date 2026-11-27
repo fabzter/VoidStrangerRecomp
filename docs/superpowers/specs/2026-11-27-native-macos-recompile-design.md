@@ -1,6 +1,6 @@
 # Void Stranger — Native macOS Recompilation: Design
 
-Date: 2026-11-27. Status: draft for approval.
+Date: 2026-11-27. Status: **APPROVED by user 2026-11-27**.
 Evidence base: `docs/decompilation-report.md`, `docs/lifecycle-and-dependencies.md`,
 `docs/enum-analysis.md`, `docs/spike-results.md` — all verified against the shipped game.
 
@@ -147,6 +147,9 @@ nondeterministic and the oracle runner is GPU-blocked):
 Music loop points, surface/palette effects, performance measured in all tiers.
 Milestone: Tier A zero-diff, Tier B zero-diff on covered state, Tier C no observable
 difference on the checklist.
+**Save-compat workstream (user-approved):** verify byte-exactness of secure-save format —
+compare Butterscotch fork's ds_map_secure_save output against real YoYo output (captured
+from CrossOver original); ensure rebuilt builds read existing Windows saves.
 
 **Phase 5 — Modding infrastructure.** Editing docs, asset pipeline polish, QoL hooks.
 Milestone: first real QoL mod built through the tree.
@@ -162,13 +165,14 @@ only at Phase 3 gate.
 - YoYo licensing: free non-commercial tier covers a personal port; no distribution.
 - macOS 26 host quirks already mapped (cert revocation, GL-on-Metal, exit-137 harness kills).
 
-## Open questions for the user
+## User decisions (2026-11-27, approval gate)
 
-1. **GameMaker IDE**: you'll need it installed (free) with Xcode at Phase 3 — OK, or should
-   Phase 3 stay optional/experimental with B as the shipped result?
-2. **Save compatibility** with your existing Windows/CrossOver saves: worth the extra
-   reverse-engineering, or fresh start acceptable?
-3. Where does the canonical tree live — this repo (private?) or local-only?
+1. **GameMaker IDE**: APPROVED — user installs GameMaker free tier + Xcode signing when Phase 3
+   arrives. IDE path is the target endgame, not optional.
+2. **Save compatibility**: YES — byte-exact `ds_map_secure_save` reverse-engineering IS in scope.
+   Added as a workstream spanning Phase 2 (verify Butterscotch fork's implementation byte-compat)
+   and Phase 4 (validate real Windows save carry-over via CrossOver).
+3. **Canonical tree location**: gitignored like decompiled/ — local-only, never committed.
 
 
 ## Grill log (omp-workflows, 2026-11-27)
