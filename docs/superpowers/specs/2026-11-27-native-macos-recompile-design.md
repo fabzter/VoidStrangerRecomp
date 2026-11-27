@@ -1,0 +1,164 @@
+# Void Stranger — Native macOS Recompilation: Design
+
+Date: 2026-11-27. Status: draft for approval.
+Evidence base: `docs/decompilation-report.md`, `docs/lifecycle-and-dependencies.md`,
+`docs/enum-analysis.md`, `docs/spike-results.md` — all verified against the shipped game.
+
+## Intent and why
+
+Turn the legally-owned Windows build of Void Stranger 1.1.3 into a **natively-compiled macOS
+arm64 application**, via complete decompilation — already done — and reconstruction into an
+editable source tree. The point is not just playing it: the tree becomes the platform for
+**future QoL mods and changes**, which demands real source-level editability, a fast
+build-test loop, and behavioral fidelity to the original.
+
+## Goals
+
+1. `Void Stranger.app` — native arm64, running at fidelity indistinguishable from the Windows
+   original in normal gameplay (boot → menus → dungeon play → saving → endings).
+2. A canonical editable source tree in this repo where code, rooms, sprites, sounds, text,
+   and tile data are all directly modifiable as files.
+3. A fast, scripted verification loop: build → run headless → compare against reference,
+   gateable in CI-style checks.
+4. Modding infrastructure: asset indices resolved to names, enums renamed, text database
+   decoded/editable — the QoL groundwork.
+
+## Non-goals
+
+- Redistribution of anything copyrighted (game assets, YoYo runner). Everything copyrighted
+  stays gitignored and local; the repo carries tooling, docs, and our own code only.
+- Engine perfection beyond what Void Stranger uses (277 engine functions + the fork delta).
+- Cross-platform beyond macOS arm64 (though nothing should preclude it).
+- Save-file compatibility with the Steam Windows install (nice-to-have, not a gate).
+
+## Anti-goals (failure even if it technically runs)
+
+- Music looping / palette / surface artifacts that make it feel wrong.
+- A source tree that can't actually round-trip (edit → rebuild → run must work for every
+  asset class, or modding is fiction).
+- Save corruption — `ds_map_secure_save` timing around `game_end` is a documented trap.
+
+## Approaches considered
+
+**A — reconstruct .yyp → compile with GameMaker IDE** (free tier, macOS arm64 export incl.
+real YYC clang compile). Best modding UX (visual IDE, debugger), truest "recompilation".
+Cost: the .yyp must be completed past SplitGM's 60% scaffold — tilesets, fonts, shaders,
+tile layers, extension are unrepresented anywhere in existing tooling; we build the
+injection. Plus an iterative repair loop.
+
+**B — editable source → rebuild data.win ourselves → clean-room runtime** (gmrunner /
+Butterscotch fork). Fully open stack, playable soonest (runtimes already run the game
+zero-error), but modding is text-file-only and future fidelity fixes are ours.
+
+**C — official YoYo runner as oracle.** Never a product (licensing), but a reference.
+Currently blocked by a macOS-26 GL-on-Metal incompatibility at first shader compile;
+cheap untested escape hatches remain (2024.13.x runtime, LaunchServices boot).
+
+**Decision (user-approved 2026-11-27): A as the target, with B's infrastructure built
+first as the shared foundation.** The editable source tree + verification loop comes first
+(day-one testability on Butterscotch); the same tree then feeds the .yyp completion into
+the IDE. If IDE compilation stalls, B is a working fallback, not sunk cost.
+
+## Architecture
+
+```
+original/ (pristine, gitignored)            spikes/ (gitignored)
+      │                                        ├─ butterscotch+fork ──► differential oracle
+      ▼                                        └─ gmrunner ──► room-sweep smoke rig
+decompiled/ (extraction artifacts, gitignored)
+      │
+      ▼  [Phase 1: tree builder — custom tooling, ours]
+src/  THE CANONICAL EDITABLE TREE (committed? see Open Questions)
+      ├─ gml/           objects+events (enum-renamed, asset names resolved)
+      ├─ rooms/         per-room data incl. full tile layers
+      ├─ sprites/ fonts/ tilesets/ shaders/ sounds/ strings/ textdb/
+      └─ project.meta   asset order, texture groups, gen8 config
+      │
+      ├──► [Phase 2: data.win builder] ──► data.win' ──► Butterscotch/gmrunner ──► verification loop
+      │
+      └──► [Phase 3: yyp completer] ──► void_stranger.yyp ──► GameMaker IDE compile ──► .app
+```
+
+Key architectural bets:
+- **The tree is the product.** Both compilers consume it; neither is the source of truth.
+- **SplitGM.Core is reference code, not a writer library** (grilled: its .yy emission is
+  inline in `GameProjectSession.Reconstruction.cs` — no separable serialization layer).
+  We reuse its format knowledge and repair logic as a reference, but the .yy injection for
+  tilesets/fonts/shaders/tile-layers is new code regardless — it's the project's critical-path
+  tooling investment.
+- **Verification is differential**: same input scripts played through Butterscotch on original
+  vs rebuilt data.win; frame dumps + state inspection; later vs the IDE build itself.
+
+## Phases
+
+**Phase 0 — Decompilation** ✅ DONE (this repo: extraction, metadata, enum analysis,
+textdb decode, spikes).
+
+**Phase 1 — Canonical source tree.** Tree layout + builder tooling that assembles it from
+`decompiled/`. Includes semantic enrichment: UnknownEnum renaming per `enum-analysis.md`,
+numeric asset index → name resolution (conservative, reversible), scrScript(N) annotation.
+Milestone: tree exists, fully represents the game, documentation for editing it.
+
+**Phase 2 — data.win round-trip + verification loop.** Build data.win' from the tree.
+Verified mechanism (grilled 2026-11-27): UndertaleModLib has a production Compiler namespace
+(CompileGroup/CodeImportGroup, Underanalyzer-based — the same compile path the UTMT GUI and
+g3man mods use daily). Our builder: load original data.win as donor base in a .NET harness,
+apply tree content programmatically (add/replace objects, rooms, sprites, sounds, GML —
+recompiling all GML from source), write data.win'. Note UTMT's own `project build` is a
+delta-patch-over-donor model too — this is the community-proven shape, not a compromise.
+Proof: differential testing on Butterscotch/gmrunner — scripted inputs through original vs
+rebuilt, frame/state comparison. Milestone: rebuilt-from-tree data.win plays identically
+through the smoke sweep + input-playback suites. *This alone satisfies B as a fallback product.*
+
+**Phase 3 — .yyp completion + GameMaker compile.** Extend SplitGM scaffold: inject tilesets,
+fonts, shaders (GLSL_ES sources we have), the Steamworks extension asset (stubbed or real),
+and — the critical piece — reconstruct room tile layers from our lossless room JSON.
+Repair loop until the project compiles in GameMaker IDE. Export native arm64 `.app`
+(VM first, YYC as the fidelity/perf endgame). Milestone: bootable self-compiled
+`Void Stranger.app`.
+
+**Phase 4 — Fidelity hardening.** Side-by-side comparison harness (windows/original via
+CrossOver video capture vs ours), music loop points, surface/palette effects, save
+round-trips, performance. Milestone: no observable difference in the gameplay sweep.
+
+**Phase 5 — Modding infrastructure.** Editing docs, asset pipeline polish, QoL hooks.
+Milestone: first real QoL mod built through the tree.
+
+[HUMAN] steps: install GameMaker IDE + Xcode signing setup (free Apple Team ID) — needed
+only at Phase 3 gate.
+
+## Constraints
+
+- Copyright: `original/`, `decompiled/`, `spikes/` stay gitignored forever. The canonical
+  tree contains derived game content — same protection (private repo or local-only; see
+  open question).
+- YoYo licensing: free non-commercial tier covers a personal port; no distribution.
+- macOS 26 host quirks already mapped (cert revocation, GL-on-Metal, exit-137 harness kills).
+
+## Open questions for the user
+
+1. **GameMaker IDE**: you'll need it installed (free) with Xcode at Phase 3 — OK, or should
+   Phase 3 stay optional/experimental with B as the shipped result?
+2. **Save compatibility** with your existing Windows/CrossOver saves: worth the extra
+   reverse-engineering, or fresh start acceptable?
+3. Where does the canonical tree live — this repo (private?) or local-only?
+
+
+## Grill log (omp-workflows, 2026-11-27)
+
+1. **"SplitGM.Core is a reusable writer library"** — FALSE. No write-side serialization layer
+   exists; .yy emission is inline in the reconstruction service. Resolution: corrected in
+   architecture bets; injection tooling is new code either way. Impact: none on phase ordering;
+   raises Phase 3 effort estimate honestly.
+2. **"Tree → data.win compilation mechanism unspecified"** — RESOLVED. UndertaleModLib Compiler
+   namespace (CompileGroup/CodeImportGroup) is the production compile path used by UTMT GUI
+   code editor and g3man mods; compile correctness for GMS2.3+ features is empirically proven
+   by Phase 2's round-trip differential test, which is precisely why Phase 2 precedes Phase 3.
+3. **UTMT `project build` model** — it is donor+patch, not clean compile (loads original
+   data.win, imports project tree into it). Resolution: accepted as the correct shape for
+   Phase 2 (round-trip fidelity is the goal, and the donor IS our own legally-owned original);
+   Phase 3's .yyp is the clean-source artifact for the IDE path.
+4. **"Fidelity indistinguishable" is unmeasurable** — sharpened: fidelity is defined as passing
+   the differential suites built in Phase 2/4 (gmrunner 661-room sweep, Butterscotch input
+   playback with frame/state dumps, side-by-side capture comparison). Whatever those suites
+   don't cover is declared a fidelity unknown, honestly tracked.
