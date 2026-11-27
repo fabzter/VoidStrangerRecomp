@@ -94,12 +94,28 @@ Key architectural bets:
 **Phase 0 — Decompilation** ✅ DONE (this repo: extraction, metadata, enum analysis,
 textdb decode, spikes).
 
+**Phase 0.5 — Host viability gate [NEW, from builder check].** Before any .yyp tooling
+investment, prove that a MODERN GameMaker runtime export renders on this macOS 26 host
+(YoYo still renders GL-on-Metal; the 2023-era oracle runner dies at first shader compile —
+if modern builds die too, approach A inverts and B becomes the product, not the fallback).
+Test method: run an existing 2024+ GMS2-built macOS game, zero IDE install required.
+Running NOW in parallel (spikes/moderngm-test/). This gate only decides A vs B primacy —
+Phases 1-2 proceed regardless since both paths need them.
+
 **Phase 1 — Canonical source tree.** Tree layout + builder tooling that assembles it from
 `decompiled/`. Includes semantic enrichment: UnknownEnum renaming per `enum-analysis.md`,
 numeric asset index → name resolution (conservative, reversible), scrScript(N) annotation.
 Milestone: tree exists, fully represents the game, documentation for editing it.
 
-**Phase 2 — data.win round-trip + verification loop.** Build data.win' from the tree.
+**Phase 2 — data.win round-trip + verification loop.** Explicitly a **donor+patch** build
+(builder-check resolved): load original data.win as base, replace/insert assets and recompile
+GML, write data.win'. Full binary synthesis from scratch (texture repacking, chunk-order
+reconstruction) is explicitly OUT of scope — UTMT handles serialization of modified donors.
+**Milestone 0 (compile feasibility spike, NEW):** round-trip ALL 10,134 GML code entries
+through decompile→Underanalyzer-compile and prove behavioral equivalence on a smoke suite
+BEFORE designing the tree format around it — Underanalyzer is community-proven for small
+mod patches, never for a 10k-entry/219k-LOC corpus; if it breaks, the tree format must
+carry bytecode-preserving fast paths for unmodified entries. Build data.win' from the tree.
 Verified mechanism (grilled 2026-11-27): UndertaleModLib has a production Compiler namespace
 (CompileGroup/CodeImportGroup, Underanalyzer-based — the same compile path the UTMT GUI and
 g3man mods use daily). Our builder: load original data.win as donor base in a .NET harness,
@@ -117,9 +133,20 @@ Repair loop until the project compiles in GameMaker IDE. Export native arm64 `.a
 (VM first, YYC as the fidelity/perf endgame). Milestone: bootable self-compiled
 `Void Stranger.app`.
 
-**Phase 4 — Fidelity hardening.** Side-by-side comparison harness (windows/original via
-CrossOver video capture vs ours), music loop points, surface/palette effects, save
-round-trips, performance. Milestone: no observable difference in the gameplay sweep.
+**Phase 4 — Fidelity hardening.** Tiered, explicit (builder-check resolved — no fully
+automated reference can exist for the IDE artifact since CrossOver randomize() is
+nondeterministic and the oracle runner is GPU-blocked):
+- **Tier A (automated, authoritative for logic):** differential input playback — original
+  vs rebuilt data.win on Butterscotch (runner bugs cancel); gmrunner 661-room sweep.
+- **Tier B (automated, IDE build):** the same input scripts replayed on the IDE-exported
+  build where feasible; GML state-dump hooks diffed against the Butterscotch baseline.
+- **Tier C (manual, checklist-defined):** side-by-side video capture vs CrossOver original
+  over a DEFINED sweep: boot, menus, first 20 dungeon floors, one boss, save/load cycle,
+  pause/map/inventory systems, music loop transitions. Ending coverage = opportunistic
+  (forged saves at ending branches), NOT a playthrough gate.
+Music loop points, surface/palette effects, performance measured in all tiers.
+Milestone: Tier A zero-diff, Tier B zero-diff on covered state, Tier C no observable
+difference on the checklist.
 
 **Phase 5 — Modding infrastructure.** Editing docs, asset pipeline polish, QoL hooks.
 Milestone: first real QoL mod built through the tree.
@@ -162,3 +189,15 @@ only at Phase 3 gate.
    the differential suites built in Phase 2/4 (gmrunner 661-room sweep, Butterscotch input
    playback with frame/state dumps, side-by-side capture comparison). Whatever those suites
    don't cover is declared a fidelity unknown, honestly tracked.
+
+## Builder check resolutions (2026-11-27)
+
+Builder check (independent subagent, evidence-verified) raised 4 questions. Resolutions:
+1. **Modern-runtime viability on macOS 26** — plan-inverting risk, now gated as Phase 0.5;
+   zero-cost test running before any .yyp tooling investment. Phases 1-2 unaffected either way.
+2. **donor+patch vs synthesis** — donor+patch confirmed (was already implied by UTMT mechanism;
+   now explicit). NEW compile-feasibility Milestone 0 added to Phase 2: Underanalyzer has never
+   been validated on a 10k-entry corpus, and the tree format design depends on the outcome.
+3. **fidelity operationalization** — Tier A/B/C structure added to Phase 4; ending coverage
+   is opportunistic forged-save injection, not a playthrough requirement.
+4. Open questions 2 (save compatibility) is genuinely plan-structural — stays for the user.
