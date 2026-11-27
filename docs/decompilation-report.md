@@ -71,6 +71,6 @@ From modding-community trenches (vsaarch64, Vita port, Butterscotch fork, Endles
 ## 7. Open questions
 
 1. Exact enum semantics (UnknownEnum mapping) — manual pass, file-by-file.
-2. ~~`voidstranger_data.csv` obfuscation~~ — RESOLVED: monoalphabetic substitution decoded by `csv_to_grid` itself (`Å→H`, `c→I` etc.); it's the game's text database, loaded at startup. The 26k STRG strings are separate (asset names, builtin args, menu/system text).
+2. ~~`voidstranger_data.csv` obfuscation~~ — RESOLVED AND FULLY DECODED: two-layer encoding — (a) 82-entry monoalphabetic substitution (table embedded in `csv_to_grid`), (b) per-cell `string_insert(ch, str, 2)` reversal (first char fixed, remainder reversed). Decoded database: `decompiled/script_grid_decoded.csv`, 7,611 rows × 2 columns (ENGLISH, FINNISH). `scrScript(N)` = row N-1, column = `global.language`. This makes localization QoL trivial (add a column), gives every text reference a human-readable resolution target, and provides a verification corpus for any reconstruction.
 3. Which post-2023.4 GameMaker version compiles a compatible-enough project for merge/patch workflows (probably irrelevant if we go full IDE rebuild).
 4. Whether SplitGM's exporter runs acceptably on our data.win (135 child-code-entry structure, spine-less sprites, no sequences — simpler than most).
