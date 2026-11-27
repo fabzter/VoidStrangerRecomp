@@ -14,7 +14,7 @@ Provenance: `original/SHA256SUMS.txt` (data.win sha256 `100c1dc1…`, VoidStrang
 | Extensions | 1 — standard YoYo **Steamworks** extension, 233 functions (achievements/stats/cloud). **No other native DLLs.** Pure GML otherwise. |
 | Audio | All in external audiogroups: `audiogroup_music` (76 OGG) + `audiogroup_soundeffects` (249 WAV), all 44100 Hz, 294.2 MB total |
 | Shaders | 7, all **GLSL_ES** authoritative (directly portable): clamp_white, fade, fade_foggy, fade_mellow, only_one_color, palette, wavy |
-| `voidstranger_data.csv` | 7611 rows of XOR-obfuscated data cached at startup (per Vita-port notes); not plaintext — a game-internal data table, format known to the modding community |
+| `voidstranger_data.csv` | The game's dialogue/script database (`global.script_grid`), character-substitution obfuscated. Loaded by `csv_to_grid` at game start — the substitution table is in `gml_GlobalScript_csv_to_grid.gml`. Ships as a required loose file. |
 | Saves | `ds_map_secure_save/load` — `save.vs`, `settings.vs`, `settings.vslocal`; save-corruption traps documented by Vita port |
 
 ## 2. Scale
@@ -44,7 +44,7 @@ Everything copyrighted is gitignored (`original/`, `decompiled/`); the repo carr
 
 - Community consensus + our inspection: this game "decompiles almost back to source" (VM, no obfuscation, meaningful identifiers survive).
 - **`UnknownEnum`**: 466 files, 2,677 occurrences, 27 distinct values. GMS2 erases enum names at compile time; the decompiler synthesizes `UnknownEnum.Value_N` per-file (NOT one shared enum — same value means different things per file). Numeric semantics are always exact; only naming is lost. Needs a manual/assisted mapping pass for genuinely shared enums (player state machine, menu element types).
-- **Asset references are raw numeric indices** in decompiled GML where assigned to variables (e.g. `push_sfx = 107`). `metadata/asset_indices.json` provides index→name for all asset types; a name-resolution pass can rewrite these for readability (must remain reversible — indices are load-bearing in some data-driven lookups).
+- **Asset references are raw numeric indices** in decompiled GML where assigned to variables (measured: ~1,921 sprite-ish + 79 sound-ish numeric assignments across 565 files; direct call sites like `instance_create_depth(..., 42)` — 84, `sprite_index = N` — 22 — are rarer). Verified indices resolve correctly against `metadata/asset_indices.json` (107 → `snd_push` ✓). A name-resolution pass can rewrite these for readability but must be conservative (false positives like `music_track_position_previous = 0` exist) and reversible — indices are load-bearing in data-driven lookups.
 - **Unrecoverable by nature**: comments, formatting, macros (`#macro` — inlined), enum names, original asset folder structure, local var names in some cases (mostly preserved in GMS2.3+ bytecode), creation-order fine structure (some of it), import-time settings.
 - Texture page item 0 on Texture 0 is GameMaker's internal default — the only unowned TPAG entry; everything else fully owned-mapped.
 
@@ -71,6 +71,6 @@ From modding-community trenches (vsaarch64, Vita port, Butterscotch fork, Endles
 ## 7. Open questions
 
 1. Exact enum semantics (UnknownEnum mapping) — manual pass, file-by-file.
-2. `voidstranger_data.csv` obfuscation details (XOR key/structure) — documented in community? Worth one look at the decompiled loader code (`scr`-level startup script reads it).
+2. ~~`voidstranger_data.csv` obfuscation~~ — RESOLVED: monoalphabetic substitution decoded by `csv_to_grid` itself (`Å→H`, `c→I` etc.); it's the game's text database, loaded at startup. The 26k STRG strings are separate (asset names, builtin args, menu/system text).
 3. Which post-2023.4 GameMaker version compiles a compatible-enough project for merge/patch workflows (probably irrelevant if we go full IDE rebuild).
 4. Whether SplitGM's exporter runs acceptably on our data.win (135 child-code-entry structure, spine-less sprites, no sequences — simpler than most).
