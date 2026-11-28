@@ -1,0 +1,124 @@
+
+***************************************
+*     YoYo Games Mac Runner V0.1      *
+***************************************	 
+CommandLine: -debugoutput /tmp/igor-spike/debug.log -output /tmp/igor-spike/debug.log -game "/Users/fabzter/gamemakerstudio2/GM_MAC/void_stranger/Void Stranger.app/Contents/Resources/game.ios" -debugoutput "/tmp/igor-spike/debug.log" -output "/tmp/igor-spike/debug.log" 
+MemoryManager allocated: 1113764
+Processing command line -debugoutput /tmp/igor-spike/debug.log -output /tmp/igor-spike/debug.log -game "/Users/fabzter/gamemakerstudio2/GM_MAC/void_stranger/Void Stranger.app/Contents/Resources/game.ios" -debugoutput "/tmp/igor-spike/debug.log" -output "/tmp/igor-spike/debug.log" 
+
+***************************************
+ *     GameMaker v2024.0.0.32908    *
+***************************************
+Create Error Form
+RunnerLoadGame: /Users/fabzter/gamemakerstudio2/GM_MAC/void_stranger/Void Stranger.app/Contents/Resources/game.ios
+#########################################################################
+####!!!!$$$$$$ pwd - /Users/fabzter/gamemakerstudio2/GM_MAC/void_stranger/Void Stranger.app/Contents/Resources/
+#########################################################################
+RunnerLoadGame() - /Users/fabzter/gamemakerstudio2/GM_MAC/void_stranger/Void Stranger.app/Contents/Resources/game.ios
+YYG Game launching. Game file: /Users/fabzter/gamemakerstudio2/GM_MAC/void_stranger/Void Stranger.app/Contents/Resources/game.ios
+Checking if INIFile exists at /Users/fabzter/gamemakerstudio2/GM_MAC/void_stranger/Void Stranger.app/Contents/Resources/options.ini
+INIFile /Users/fabzter/gamemakerstudio2/GM_MAC/void_stranger/Void Stranger.app/Contents/Resources/options.ini Exists, loading....
+Loaded File /Users/fabzter/gamemakerstudio2/GM_MAC/void_stranger/Void Stranger.app/Contents/Resources/game.ios(14822220)
+Reading File /Users/fabzter/gamemakerstudio2/GM_MAC/void_stranger/Void Stranger.app/Contents/Resources/game.ios took 1 ms
+Get Resolution
+Get Header Information
+InitGMLFunctions
+Game..Math..Graphic..File..Resource..Interaction..3D..Particle..Misc..Time..DS..Sound..Physics..Gamepad..Buffers..Networking..Shaders..YoYo..Multiplayer..Fini
+Code_Load()
+VARI_Load()
+ID_STRG
+Create Window
+Init Graphics
+GR_D3D_Init()
+OpenGL: version string 2.1 Metal - 91.7
+OpenGL: vendor string Apple
+OpenGL GLSL: version string 1.20
+OpenGL version - detected 2.1
+OpenGL: VBOs supported
+OpenGL: Non-power-of-two textures supported
+Extensions: GL_ARB_color_buffer_float GL_ARB_depth_buffer_float GL_ARB_depth_clamp GL_ARB_depth_texture GL_ARB_draw_buffers GL_ARB_draw_elements_base_vertex GL_ARB_draw_instanced GL_ARB_fragment_program GL_ARB_fragment_program_shadow GL_ARB_fragment_shader GL_ARB_framebuffer_object GL_ARB_framebuffer_sRGB GL_ARB_half_float_pixel GL_ARB_half_float_vertex GL_ARB_imaging GL_ARB_instanced_arrays GL_ARB_multisample GL_ARB_multitexture GL_ARB_occlusion_query GL_ARB_pixel_buffer_object GL_ARB_point_parameters GL_ARB_point_sprite GL_ARB_provoking_vertex GL_ARB_seamless_cube_map GL_ARB_shader_objects GL_ARB_shader_texture_lod GL_ARB_shading_language_100 GL_ARB_shadow GL_ARB_shadow_ambient GL_ARB_sync GL_ARB_texture_border_clamp GL_ARB_texture_compression GL_ARB_texture_compression_rgtc GL_ARB_texture_cube_map GL_ARB_texture_env_add GL_ARB_texture_env_combine GL_ARB_texture_env_crossbar GL_ARB_texture_env_dot3 GL_ARB_texture_float GL_ARB_texture_mirrored_repeat GL_ARB_texture_non_power_of_two GL_ARB_texture_rectangle GL_ARB_texture_rg GL_ARB_transpose_matrix GL_ARB_vertex_array_bgra GL_ARB_vertex_blend GL_ARB_vertex_buffer_object GL_ARB_vertex_program GL_ARB_vertex_shader GL_ARB_window_pos GL_EXT_abgr GL_EXT_bgra GL_EXT_bindable_uniform GL_EXT_blend_color GL_EXT_blend_equation_separate GL_EXT_blend_func_separate GL_EXT_blend_minmax GL_EXT_blend_subtract GL_EXT_clip_volume_hint GL_EXT_debug_label GL_EXT_debug_marker GL_EXT_draw_buffers2 GL_EXT_draw_range_elements GL_EXT_fog_coord GL_EXT_framebuffer_blit GL_EXT_framebuffer_multisample GL_EXT_framebuffer_multisample_blit_scaled GL_EXT_framebuffer_object GL_EXT_framebuffer_sRGB GL_EXT_geometry_shader4 GL_EXT_gpu_program_parameters GL_EXT_gpu_shader4 GL_EXT_multi_draw_arrays GL_EXT_packed_depth_stencil GL_EXT_packed_float GL_EXT_provoking_vertex GL_EXT_rescale_normal GL_EXT_secondary_color GL_EXT_separate_specular_color GL_EXT_shadow_funcs GL_EXT_stencil_two_side GL_EXT_stencil_wrap GL_EXT_texture_array GL_EXT_texture_compression_dxt1 GL_EXT_texture_compression_s3tc GL_EXT_texture_env_add GL_EXT_texture_filter_anisotropic GL_EXT_texture_integer GL_EXT_texture_lod_bias GL_EXT_texture_rectangle GL_EXT_texture_shared_exponent GL_EXT_texture_sRGB GL_EXT_texture_sRGB_decode GL_EXT_timer_query GL_EXT_transform_feedback GL_EXT_vertex_array_bgra GL_APPLE_aux_depth_stencil GL_APPLE_client_storage GL_APPLE_element_array GL_APPLE_fence GL_APPLE_float_pixels GL_APPLE_flush_buffer_range GL_APPLE_flush_render GL_APPLE_packed_pixels GL_APPLE_pixel_buffer GL_APPLE_rgb_422 GL_APPLE_row_bytes GL_APPLE_specular_vector GL_APPLE_texture_range GL_APPLE_transform_hint GL_APPLE_vertex_array_object GL_APPLE_vertex_point_size GL_APPLE_vertex_program_evaluators GL_APPLE_ycbcr_422 GL_ATI_separate_stencil GL_ATI_texture_env_combine3 GL_ATI_texture_float GL_IBM_rasterpos_clip GL_NV_blend_square GL_NV_conditional_render GL_NV_depth_clamp GL_NV_fog_distance GL_NV_fragment_program_option GL_NV_fragment_program2 GL_NV_light_max_exponent GL_NV_texgen_reflection GL_NV_texture_barrier GL_NV_vertex_program2_option GL_NV_vertex_program3 GL_SGI_color_matrix GL_SGIS_generate_mipmap GL_SGIS_texture_edge_clamp GL_SGIS_texture_lod 
+OpenGL: packed 24bit depth/8bit stencil supported
+OpenGL: seperate 8bit stencil supported
+Anisotropic filtering supported, max aniso 16
+OpenGL: 4 channel float surface formats supported (through extensions)
+OpenGL: 1 and 2 channel float surface formats supported
+OpenGL: 4 channel half-float surface formats supported (through extensions)
+OpenGL: 1 and 2 channel half-float surface formats supported (through extension)
+Tileset_InitTextures()
+Sprite_InitTextures()
+IO Init
+Process Messages
+Splash!
+Start Frame
+Part Create Textures
+Debug Init Remote Interface
+VM Init
+Create Load Form
+Do The Work
+LoadGameData()
+initialise everything! 0x71d7408020, 14822220
+Process Chunk: GEN8   2848  (0.00MB)
+Process Chunk: OPTN   120  (0.00MB)
+Process Chunk: LANG   24  (0.00MB)
+Process Chunk: EXTN   8  (0.00MB)
+Process Chunk: SOND   14312  (0.01MB)
+Process Chunk: AGRP   40  (0.00MB)
+Process Chunk: SPRT   2346040  (2.24MB)
+Process Chunk: BGND   8  (0.00MB)
+Process Chunk: PATH   520  (0.00MB)
+Process Chunk: SCPT   58616  (0.06MB)
+Process Chunk: GLOB   456  (0.00MB)
+Process Chunk: SHDR   8  (0.00MB)
+Process Chunk: FONT   8  (0.00MB)
+Process Chunk: TMLN   8  (0.00MB)
+Process Chunk: OBJT   641288  (0.61MB)
+Collision Event time(microsecs)=83
+Process Chunk: FEDS   8  (0.00MB)
+Process Chunk: ACRV   8  (0.00MB)
+Process Chunk: SEQN   8  (0.00MB)
+Process Chunk: TAGS   24  (0.00MB)
+Process Chunk: ROOM   2778344  (2.65MB)
+Process Chunk: UILR   8  (0.00MB)
+Process Chunk: DAFL   8  (0.00MB)
+Process Chunk: EMBI   24  (0.00MB)
+Process Chunk: PSEM   8  (0.00MB)
+Process Chunk: PSYS   8  (0.00MB)
+Process Chunk: TPAG   271016  (0.26MB)
+Process Chunk: TGIN   11608  (0.01MB)
+Process Chunk: CODE   3768184  (3.59MB)
+Process Chunk: VARI   459624  (0.44MB)
+Process Chunk: FUNC   4840  (0.00MB)
+Process Chunk: FEAT   24  (0.00MB)
+Process Chunk: STRG   819032  (0.78MB)
+Process Chunk: TXTR   3644856  (3.48MB)
+Process Chunk: AUDO   4  (0.00MB)
+Variable_Global_Init()
+PrepareGame()
+Audio_Init()
+Audio group 0 -> Loaded
+Attempting to set gamepadcount to 4
+libYoYoGamepad.dylib found at path /Users/fabzter/gamemakerstudio2/GM_MAC/void_stranger/Void Stranger.app/Contents/MacOS/../Frameworks/libYoYoGamepad.dylib
+Game_Prepare()
+Script_Prepare() 
+TimeLine_Prepare() 
+Object_Prepare() 
+Room_Prepare() 
+Finished PrepareGame() 
+Run_Start
+Done g_EffectsManager.Init()
+Done RenderStateManager
+CreateColPairs took 0.000000s 50 usecs for 1197 object types obj_col_numb=0 physobjcount=0 resizes 0 final size 0
+Done ObjectLists
+Done Extension_Initialize
+About to startroom
+ERROR!!! :: Failed to open file: voidstranger_data.csv for buffer_load()
+
+___________________________________________
+############################################################################################
+ERROR in action number 1
+of Other Event: Game Start for object obj_begin:
+buffer_get_size argument 1 invalid reference to (buffer) - requested -1 max is 0
+at gml_Script_csv_to_grid
+############################################################################################
+gml_Script_csv_to_grid (line -1)
+gml_Object_obj_begin_Other_2
