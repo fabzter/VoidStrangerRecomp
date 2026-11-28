@@ -72,3 +72,21 @@ Full original reports embedded in session; this is the consolidated verdict.
 
 Key insight: A and B share 90% of their infrastructure (the editable source tree + asset
 injection). The real fork in the road is the *final compiler/runtime*: YoYo's IDE vs clean-room.
+
+
+## Spike 4 — modern-runtime host viability (Phase 0.5 gate): **PASSED — GO**
+
+- Modern YoYo macOS exports work on macOS 26 arm64: GL-on-Metal healthy across two runtime
+  generations, including custom-shader-heavy gameplay. No shader-compile death reproduced anywhere.
+- **DELTARUNE Ch1&2 (2023.6, bytecode 17) renders perfectly** under its own runner — now
+  installed at ~/Applications/DELTARUNE.app per user request.
+- **CRITICAL ORACLE BREAKTHROUGH: Void Stranger boots fully in-game on the 2023.6-generation
+  runner** (DELTARUNE's) — assets load, shaders compile, music playing, in-dungeon state,
+  pixel-perfect window capture. Spike 3's GPU blocker was specific to the 2023.4.0.113 runner
+  build, NOT a platform incompatibility: the runtime generation matching the game's own GEN8
+  (2023.6) works. **The whole-game oracle problem is solved.**
+- 2024.14.4.268 runner: GL init fine, but YoYo restructured audiogroup serialization in the
+  2024 era (name-only stride-4 → name+path pairs) — old-format data dies in strlen(NULL) inside
+  Audio_WADLoadGroups. Irrelevant for IDE-export pipelines (IDE/runner versions always match);
+  relevant only for asset-transplant tricks.
+- Artifacts: spikes/moderngm-test/ (captures, probes, working dr2test.app, modern-runner-src.app).

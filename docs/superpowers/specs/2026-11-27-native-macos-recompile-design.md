@@ -99,8 +99,10 @@ investment, prove that a MODERN GameMaker runtime export renders on this macOS 2
 (YoYo still renders GL-on-Metal; the 2023-era oracle runner dies at first shader compile —
 if modern builds die too, approach A inverts and B becomes the product, not the fallback).
 Test method: run an existing 2024+ GMS2-built macOS game, zero IDE install required.
-Running NOW in parallel (spikes/moderngm-test/). This gate only decides A vs B primacy —
-Phases 1-2 proceed regardless since both paths need them.
+**RESULT 2026-11-27: PASSED — GO.** Modern runtime graphics healthy on this host across two
+generations; see docs/spike-results.md spike 4. Bonus: the 2023.6-generation runner boots Void
+Stranger fully in-game — the whole-game oracle (spike 3's blocker) is thereby solved, upgrading
+Phase 4 Tier C/B comparison quality. Phases 1-2 proceed regardless since both paths need them.
 
 **Phase 1 — Canonical source tree.** Tree layout + builder tooling that assembles it from
 `decompiled/`. Includes semantic enrichment: UnknownEnum renaming per `enum-analysis.md`,
