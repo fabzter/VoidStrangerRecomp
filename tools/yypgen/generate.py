@@ -1,0 +1,372 @@
+#!/usr/bin/env python3
+"""yypgen scaffold layer — copy frozen SplitGM scaffold, overwrite GML with the
+canonical tree, register enum_decls, write macOS options, include the csv.
+
+Consumes:
+  spikes/splitgm-out/   frozen scaffold — copied, NEVER mutated
+  tree/gml/             canonicalized GML (post enum canonicalization)
+  tree/rooms/*.json     room metadata carrying creationCode refs + instance ids
+  tree/textdb/voidstranger_data.csv
+
+Produces:
+  <outdir>/             complete GameMaker project (default yyp/)
+  <outdir>/yypgen-mapping-report.json
+
+Mapping rules (controller-verified 2026-11-28, exact 1:1):
+  object events  gml_Object_<obj>_<Event>.gml      -> objects/<obj>/<Event>.gml
+  scripts        gml_GlobalScript_<name>.gml       -> scripts/<name>_sgmN/<name>_sgmN.gml
+  room CC        gml_Room_<room>_Create.gml        -> rooms/<room>/RoomCreationCode.gml
+  instance CC    gml_RoomCC_<room>_<ord>_Create.gml -> rooms/<room>/InstanceCreationCode_inst_%08X.gml
+                 (keyed by instanceId uppercase hex from the tree room json)
+  enum decls     gml_GlobalScript_enum_decls.gml   -> scripts/enum_decls_sgm3/ (new resource)
+Anything that fails to map lands in the report's `unmapped` list — loudly.
+
+Copy scope: the GameMaker project ONLY (folders/objects/paths/rooms/scripts/
+sounds/sprites + the .yyp/.resource_order). SplitGM metadata dirs, reports and
+the .splitgmproj are pipeline artifacts, not project content; tasks 5/6 read
+them straight from the scaffold.
+"""
+
+import json
+import os
+import re
+import shutil
+
+REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+SCAFFOLD = os.path.join(REPO, "spikes", "splitgm-out")
+TREE = os.path.join(REPO, "tree")
+
+COPY_ITEMS = [
+    "folders",
+    "objects",
+    "paths",
+    "rooms",
+    "scripts",
+    "sounds",
+    "sprites",
+    "void_stranger.resource_order",
+    "void_stranger.yyp",
+]
+
+ENUM_DECLS_DIR = "enum_decls_sgm3"
+ENUM_DECLS_RESNAME = "enum_decls"
+ENUM_DECLS_REL_YY = "scripts/enum_decls_sgm3/enum_decls_sgm3.yy"
+
+
+def parse_lenient(path):
+    s = open(path, encoding="utf-8").read()
+    s = re.sub(r",(\s*[}\]])", r"\1", s)
+    return json.loads(s)
+
+
+def _write_text(path, text):
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(text)
+
+
+def copy_scaffold(scaffold_dir, outdir, report):
+    """Copy the project files of the frozen scaffold into outdir (fresh)."""
+    if os.path.exists(outdir):
+        shutil.rmtree(outdir)
+    os.makedirs(outdir)
+    missing = []
+    for item in COPY_ITEMS:
+        src = os.path.join(scaffold_dir, item)
+        dst = os.path.join(outdir, item)
+        if not os.path.exists(src):
+            missing.append(item)
+            continue
+        if os.path.isdir(src):
+            shutil.copytree(src, dst)
+        else:
+            shutil.copy2(src, dst)
+    if missing:
+        report["unmapped"].append(
+            {"kind": "scaffold-missing", "detail": missing,
+             "why": "scaffold lacks expected project entries"})
+
+
+def build_object_event_index(scaffold_dir):
+    """object -> (sorted-names-by-length-desc, {obj: set(event filenames)})"""
+    objects_dir = os.path.join(scaffold_dir, "objects")
+    objects = sorted(d for d in os.listdir(objects_dir)
+                     if os.path.isdir(os.path.join(objects_dir, d)))
+    events = {}
+    for o in objects:
+        events[o] = set(
+            f for f in os.listdir(os.path.join(objects_dir, o))
+            if f.endswith(".gml"))
+    return sorted(objects, key=len, reverse=True), events
+
+
+def overwrite_object_events(tree_gml, outdir, objs_by_len, scaffold_events, report):
+    mapped = 0
+    for f in sorted(os.listdir(tree_gml)):
+        if not f.startswith("gml_Object_") or not f.endswith(".gml"):
+            continue
+        rest = f[len("gml_Object_"):-len(".gml")]
+        hit = None
+        for o in objs_by_len:
+            if rest.startswith(o + "_"):
+                hit = (o, rest[len(o) + 1:] + ".gml")
+                break
+        if hit is None:
+            report["unmapped"].append(
+                {"kind": "object-event", "file": f,
+                 "why": "no scaffold object is a prefix of the filename"})
+            continue
+        obj, ev = hit
+        if ev not in scaffold_events[obj]:
+            report["unmapped"].append(
+                {"kind": "object-event", "file": f,
+                 "why": "scaffold object %s has no event file %s" % (obj, ev)})
+            continue
+        dst = os.path.join(outdir, "objects", obj, ev)
+        shutil.copyfile(os.path.join(tree_gml, f), dst)
+        mapped += 1
+    report["object_events_mapped"] = mapped
+
+
+def overwrite_scripts(tree_gml, scaffold_dir, outdir, report):
+    """Match tree scripts to scaffold <name>_sgmN dirs by base name."""
+    scaffold_scripts = sorted(os.listdir(os.path.join(scaffold_dir, "scripts")))
+    base_map = {}
+    for d in scaffold_scripts:
+        m = re.match(r"(.+)_sgm(\d+)$", d)
+        if not m:
+            report["unmapped"].append(
+                {"kind": "scaffold-script-dir", "file": d,
+                 "why": "scaffold script dir without _sgmN suffix"})
+            continue
+        base_map[m.group(1)] = d
+    mapped = 0
+    for f in sorted(os.listdir(tree_gml)):
+        if not f.startswith("gml_GlobalScript_") or not f.endswith(".gml"):
+            continue
+        name = f[len("gml_GlobalScript_"):-len(".gml")]
+        if name == ENUM_DECLS_RESNAME:
+            continue  # handled by register_enum_decls
+        d = base_map.get(name)
+        if d is None:
+            report["unmapped"].append(
+                {"kind": "script", "file": f,
+                 "why": "no scaffold script dir matches base name %s" % name})
+            continue
+        dst = os.path.join(outdir, "scripts", d, d + ".gml")
+        shutil.copyfile(os.path.join(tree_gml, f), dst)
+        mapped += 1
+    report["scripts_mapped"] = mapped
+    extra = sorted(b for b in base_map if not os.path.isfile(
+        os.path.join(tree_gml, "gml_GlobalScript_%s.gml" % b)))
+    if extra:
+        report["scaffold_scripts_without_tree"] = extra
+
+
+def overwrite_room_creation_codes(tree_dir, tree_gml, outdir, report):
+    """Room-level and per-instance creation codes.
+
+    The tree room json carries, per instance with a creation code, the
+    creationCode ref (gml_RoomCC_<room>_<ord>_Create) and the integer
+    instanceId. The scaffold keys the destination file by the instance id as
+    uppercase 8-digit hex — the ordinal is only a tree-side artifact.
+    """
+    rooms_dir = os.path.join(tree_dir, "rooms")
+    room_level = 0
+    inst_mapped = 0
+    rooms = sorted(f for f in os.listdir(rooms_dir) if f.endswith(".json"))
+    for rf in rooms:
+        room = os.path.splitext(rf)[0]
+        rd = json.load(open(os.path.join(rooms_dir, rf), encoding="utf-8"))
+        out_room = os.path.join(outdir, "rooms", room)
+        if not os.path.isdir(out_room):
+            report["unmapped"].append(
+                {"kind": "room", "file": rf,
+                 "why": "no scaffold room dir %s" % room})
+            continue
+        # room-level
+        cc = rd.get("creationCode")
+        if cc:
+            src = os.path.join(tree_gml, cc + ".gml")
+            dst = os.path.join(out_room, "RoomCreationCode.gml")
+            if not os.path.isfile(src):
+                report["unmapped"].append(
+                    {"kind": "room-creation-code", "file": cc + ".gml",
+                     "why": "tree gml file for room-level creation code missing"})
+            elif not os.path.isfile(dst):
+                report["unmapped"].append(
+                    {"kind": "room-creation-code", "file": cc + ".gml",
+                     "why": "scaffold RoomCreationCode.gml missing in %s" % room})
+            else:
+                shutil.copyfile(src, dst)
+                room_level += 1
+        # per-instance
+        for layer in rd["layers"]:
+            for inst in layer.get("instances", []):
+                ref = inst.get("creationCode")
+                if not ref:
+                    continue
+                iid = inst.get("instanceId")
+                if iid is None:
+                    report["unmapped"].append(
+                        {"kind": "instance-creation-code", "file": ref,
+                         "why": "instance in %s carries creationCode but no instanceId" % room})
+                    continue
+                src = os.path.join(tree_gml, ref + ".gml")
+                dst = os.path.join(
+                    out_room, "InstanceCreationCode_inst_%08X.gml" % iid)
+                if not os.path.isfile(src):
+                    report["unmapped"].append(
+                        {"kind": "instance-creation-code", "file": ref + ".gml",
+                         "why": "tree gml file missing"})
+                    continue
+                if not os.path.isfile(dst):
+                    report["unmapped"].append(
+                        {"kind": "instance-creation-code", "file": ref + ".gml",
+                         "why": "scaffold file InstanceCreationCode_inst_%08X.gml "
+                                "missing in %s" % (iid, room)})
+                    continue
+                shutil.copyfile(src, dst)
+                inst_mapped += 1
+    report["room_creation_codes_mapped"] = room_level
+    report["instance_creation_codes_mapped"] = inst_mapped
+
+
+def register_enum_decls(tree_gml, outdir, report):
+    """Create scripts/enum_decls_sgm3/ and register the resource in the .yyp
+    resources list and void_stranger.resource_order.
+
+    Textual insertion, not json round-trip: the scaffold files are the format
+    template (2-space indent, no trailing commas) and must survive byte-shape.
+    """
+    src = os.path.join(tree_gml, "gml_GlobalScript_enum_decls.gml")
+    d = os.path.join(outdir, "scripts", ENUM_DECLS_DIR)
+    os.makedirs(d, exist_ok=True)
+    shutil.copyfile(src, os.path.join(d, ENUM_DECLS_DIR + ".gml"))
+
+    # .yy — same key order/style as the scaffold script template, resource
+    # name is the clean 'enum_decls' (brief: use enum_decls consistently).
+    yy = {
+        "$GMScript": "v1",
+        "%Name": ENUM_DECLS_RESNAME,
+        "isCompatibility": False,
+        "isDnD": False,
+        "name": ENUM_DECLS_RESNAME,
+        "parent": {"name": "Scripts", "path": "folders/Scripts.yy"},
+        "resourceType": "GMScript",
+        "resourceVersion": "2.0",
+    }
+    _write_text(os.path.join(d, ENUM_DECLS_DIR + ".yy"),
+                json.dumps(yy, indent=2) + "\n")
+
+    # .yyp resources insertion
+    yyp_path = os.path.join(outdir, "void_stranger.yyp")
+    s = open(yyp_path, encoding="utf-8").read()
+    marker = '\n  ],\n  "resourceType": "GMProject"'
+    if s.count(marker) != 1:
+        report["unmapped"].append(
+            {"kind": "yyp-structure", "file": "void_stranger.yyp",
+             "why": "resources-array end marker count %d != 1" % s.count(marker)})
+    else:
+        entry = (',\n    {\n      "id": {\n        "name": "%s",\n'
+                 '        "path": "%s"\n      }\n    }'
+                 % (ENUM_DECLS_RESNAME, ENUM_DECLS_REL_YY))
+        s = s.replace(marker, entry + marker)
+        _write_text(yyp_path, s)
+
+    # resource_order append — order = max+1, compile order is irrelevant for
+    # enums ("collapsing enums" pre-pass) and display order is cosmetic.
+    ro_path = os.path.join(outdir, "void_stranger.resource_order")
+    s = open(ro_path, encoding="utf-8").read()
+    tail = "\n  ]\n}"
+    if not s.endswith(tail):
+        report["unmapped"].append(
+            {"kind": "resource-order-structure", "file": "void_stranger.resource_order",
+             "why": "file does not end with the expected array close"})
+    else:
+        ro = parse_lenient(ro_path)
+        nxt = max(e["order"] for e in ro["ResourceOrderSettings"]) + 1
+        entry = ('    {\n      "name": "%s",\n      "order": %d,\n'
+                 '      "path": "%s"\n    }'
+                 % (ENUM_DECLS_RESNAME, nxt, ENUM_DECLS_REL_YY))
+        s = s[:-len(tail)] + ",\n" + entry + tail
+        _write_text(ro_path, s)
+    report["enum_decls_registered"] = True
+
+
+def register_included_csv(tree_dir, outdir, report):
+    """Copy tree/textdb/voidstranger_data.csv into datafiles/ and register it
+    in the .yyp IncludedFiles.
+
+    Entry shape is the MODERN real-project reference (Scribble / YoYoGames
+    GMEXT-Facebook .yyp, IDE 2024-2026 era): $GMIncludedFile + %Name keys,
+    resourceVersion 2.0, verbatim including trailing comma. DO NOT use the
+    PizzaTower 1.0 shape — the 2024.14 project reader rejects entries without
+    %Name: "Cannot load project or resource ... Field \"%Name\": expected"
+    (misreported at the AudioGroups line; probe-verified 2026-11-28)."""
+    src = os.path.join(tree_dir, "textdb", "voidstranger_data.csv")
+    df = os.path.join(outdir, "datafiles")
+    os.makedirs(df, exist_ok=True)
+    shutil.copyfile(src, os.path.join(df, "voidstranger_data.csv"))
+
+    yyp_path = os.path.join(outdir, "void_stranger.yyp")
+    s = open(yyp_path, encoding="utf-8").read()
+    marker = '"IncludedFiles": []'
+    if s.count(marker) != 1:
+        report["unmapped"].append(
+            {"kind": "yyp-structure", "file": "void_stranger.yyp",
+             "why": "IncludedFiles empty-array marker count %d != 1" % s.count(marker)})
+        return
+    entry = ('"IncludedFiles": [\n'
+             '    {"$GMIncludedFile":"","%Name":"voidstranger_data.csv",'
+             '"CopyToMask":-1,"filePath":"datafiles","name":"voidstranger_data.csv",'
+             '"resourceType":"GMIncludedFile","resourceVersion":"2.0",},\n'
+             '  ]')
+    s = s.replace(marker, entry)
+    _write_text(yyp_path, s)
+    report["included_files_added"] = ["voidstranger_data.csv"]
+
+
+def build(outdir=None, scaffold_dir=None, tree_dir=None):
+    """Build the complete .yyp project. Returns the mapping report dict."""
+    scaffold_dir = scaffold_dir or SCAFFOLD
+    tree_dir = tree_dir or TREE
+    outdir = outdir or os.path.join(REPO, "yyp")
+    tree_gml = os.path.join(tree_dir, "gml")
+
+    report = {
+        "scaffold": scaffold_dir,
+        "tree": tree_dir,
+        "outdir": outdir,
+        "unmapped": [],
+    }
+
+    copy_scaffold(scaffold_dir, outdir, report)
+
+    objs_by_len, scaffold_events = build_object_event_index(scaffold_dir)
+    overwrite_object_events(tree_gml, outdir, objs_by_len, scaffold_events, report)
+    overwrite_scripts(tree_gml, scaffold_dir, outdir, report)
+    overwrite_room_creation_codes(tree_dir, tree_gml, outdir, report)
+    register_enum_decls(tree_gml, outdir, report)
+    register_included_csv(tree_dir, outdir, report)
+
+    import options_mac
+    options_mac.write_mac_options(outdir)
+
+    report_path = os.path.join(outdir, "yypgen-mapping-report.json")
+    with open(report_path, "w", encoding="utf-8") as f:
+        json.dump(report, f, indent=2)
+        f.write("\n")
+    return report
+
+
+if __name__ == "__main__":
+    import sys
+    out = sys.argv[1] if len(sys.argv) > 1 else None
+    r = build(outdir=out)
+    print("object events mapped: %d" % r.get("object_events_mapped", 0))
+    print("scripts mapped: %d" % r.get("scripts_mapped", 0))
+    print("room creation codes mapped: %d" % r.get("room_creation_codes_mapped", 0))
+    print("instance creation codes mapped: %d" % r.get("instance_creation_codes_mapped", 0))
+    print("unmapped: %d" % len(r["unmapped"]))
+    for u in r["unmapped"][:20]:
+        print("  UNMAPPED %s %s — %s" % (u.get("kind"), u.get("file"), u.get("why")))
