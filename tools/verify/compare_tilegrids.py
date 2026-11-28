@@ -75,13 +75,15 @@ def main():
         rooms_compared += 1
         a_layers = og_rooms[name]["tileLayers"]
         b_layers = cg_rooms[name]["tileLayers"]
-        if len(a_layers) != len(b_layers):
+        # totals count every layer present in EITHER dump — count mismatches
+        # must not vacuously shrink the evidence base (review fix I1)
+        layer_total += max(len(a_layers), len(b_layers))
+        count_bad = len(a_layers) != len(b_layers)
+        if count_bad:
             room_mismatches.append((name, "tile layer count %d vs %d"
                                     % (len(a_layers), len(b_layers))))
-            continue
         room_bad = []
         for la, lb in zip(a_layers, b_layers):
-            layer_total += 1
             why = []
             if la["name"] != lb["name"]:
                 why.append("name %s vs %s" % (la["name"], lb["name"]))
@@ -100,8 +102,11 @@ def main():
                 room_bad.append((la["name"], why))
             else:
                 layer_exact += 1
-        if room_bad:
-            room_mismatches.append((name, room_bad[:2]))
+        if room_bad or count_bad:
+            if not room_bad and count_bad:
+                pass  # mismatch already recorded above
+            elif room_bad:
+                room_mismatches.append((name, room_bad[:2]))
         else:
             rooms_exact += 1
 
@@ -122,11 +127,11 @@ def main():
                 continue
             a_inst = og_rooms[name].get("instanceLayers", [])
             b_inst = cg_rooms[name].get("instanceLayers", [])
+            inst_layer_total += max(len(a_inst), len(b_inst))
             if len(a_inst) != len(b_inst):
                 inst_mismatches.append((name, "instance layer count %d vs %d"
                                         % (len(a_inst), len(b_inst))))
             for la, lb in zip(a_inst, b_inst):
-                inst_layer_total += 1
                 why = []
                 if la["name"] != lb["name"]:
                     why.append("name %s vs %s" % (la["name"], lb["name"]))
@@ -135,6 +140,18 @@ def main():
                 ia, ib = la.get("instances", []), lb.get("instances", [])
                 if len(ia) != len(ib):
                     why.append("instance count %d vs %d" % (len(ia), len(ib)))
+                    inst_total += max(len(ia), len(ib))
+                    for xa, xb in zip(ia, ib):
+                        iwhy = []
+                        for k in ("instanceId", "objectName", "x", "y", "scaleX",
+                                  "scaleY", "rotation", "imageSpeed", "imageIndex",
+                                  "color", "hasCreationCode"):
+                            if xa.get(k) != xb.get(k):
+                                iwhy.append("%s %r vs %r" % (k, xa.get(k), xb.get(k)))
+                        if iwhy:
+                            why.append("inst %s: %s" % (xa.get("instanceId"), iwhy[:2]))
+                        else:
+                            inst_exact += 1
                 else:
                     for xa, xb in zip(ia, ib):
                         inst_total += 1
@@ -154,11 +171,11 @@ def main():
                     inst_layer_exact += 1
             a_bg = og_rooms[name].get("backgroundLayers", [])
             b_bg = cg_rooms[name].get("backgroundLayers", [])
+            bg_layer_total += max(len(a_bg), len(b_bg))
             if len(a_bg) != len(b_bg):
                 bg_mismatches.append((name, "background layer count %d vs %d"
                                       % (len(a_bg), len(b_bg))))
             for la, lb in zip(a_bg, b_bg):
-                bg_layer_total += 1
                 why = []
                 for k in ("name", "depth", "visible", "foreground", "color",
                           "tiledHorizontally", "tiledVertically", "stretch"):

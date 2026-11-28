@@ -470,6 +470,97 @@ def main():
     check(not tile_unmapped, "R3: zero tile-injection unmapped entries (%s)" % tile_unmapped[:2])
 
     # ==================================================================
+    # G. comparator evidence integrity (review fix I1) — count-mismatch
+    #    layers must count toward totals with zero exact, never vanish.
+    # ==================================================================
+    import subprocess
+    import tempfile
+    cmp_path = os.path.join(REPO, "tools", "verify", "compare_tilegrids.py")
+
+    def _layer(lname, depth, grid):
+        return {"name": lname, "depth": depth, "tileset": "t",
+                "tilesWide": len(grid[0]), "tilesHigh": len(grid), "tileData": grid}
+
+    def _inst_layer(lname, depth, ids):
+        return {"name": lname, "depth": depth, "instances": [
+            {"instanceId": i, "objectName": "obj_x", "x": 0, "y": 0,
+             "scaleX": 1, "scaleY": 1, "rotation": 0, "imageSpeed": 1,
+             "imageIndex": 0, "color": 4294967295, "hasCreationCode": False}
+            for i in ids]}
+
+    L1 = _layer("Tiles_1", 700, [[1, 0], [0, 2]])
+    L2 = _layer("Tiles_2", 600, [[0, 0], [3, 0]])
+    IL1 = _inst_layer("Instances", 200, [100, 101, 102])
+
+    def mk_room(name, tiles, insts):
+        return {"name": name, "tileLayers": tiles,
+                "instanceLayers": insts, "backgroundLayers": []}
+
+    def mk_dump(rooms):
+        return {"source": "synthetic", "roomCount": len(rooms),
+                "tilesetCount": 0, "tilesets": [], "rooms": rooms}
+
+    og_dump = mk_dump([
+        mk_room("rA", [L1, L2], [IL1]),
+        mk_room("rB", [L1, L2], [IL1]),
+    ])
+    cg_tampered = mk_dump([
+        mk_room("rA", [L1, L2], [IL1]),
+        # rB: one tile layer dropped + instance layer dropped
+        mk_room("rB", [L1], []),
+    ])
+    cg_inst_short = mk_dump([
+        mk_room("rA", [L1, L2], [IL1]),
+        mk_room("rB", [L1, L2], [_inst_layer("Instances", 200, [100, 101])]),
+    ])
+
+    with tempfile.TemporaryDirectory() as td:
+        ogp = os.path.join(td, "og.json")
+        with open(ogp, "w") as f:
+            json.dump(og_dump, f)
+        cgp = os.path.join(td, "cg.json")
+        with open(cgp, "w") as f:
+            json.dump(cg_tampered, f)
+        r = subprocess.run(["python3", cmp_path, ogp, cgp],
+                           capture_output=True, text=True, timeout=60)
+        out = r.stdout
+        # G1: count-mismatch room's layers count toward totals:
+        # rA 2 exact + rB max(2,1)=2 total, zip intersection L1 exact => 3/4
+        check(r.returncode == 1, "G1: tampered comparison FAILS (rc=%d)" % r.returncode)
+        check("tile layers exact/total: 3/4" in out,
+              "G2: count-mismatch layers counted in totals — expect 3/4, got: %s" %
+              [l for l in out.splitlines() if "tile layers" in l])
+        # instance layers: rA 1 + rB max(1,0)=1 total; zip intersection 0 => 1/2
+        check("instance layers exact/total: 1/2" in out,
+              "G3: dropped instance layer counted in totals — expect 1/2, got: %s" %
+              [l for l in out.splitlines() if "instance layers" in l])
+
+        cgp2 = os.path.join(td, "cg2.json")
+        with open(cgp2, "w") as f:
+            json.dump(cg_inst_short, f)
+        r2 = subprocess.run(["python3", cmp_path, ogp, cgp2],
+                            capture_output=True, text=True, timeout=60)
+        out2 = r2.stdout
+        # instances within a count-mismatched layer: max(3,2)=3 total,
+        # zip intersection 100,101 exact => 5 exact of 6 total
+        # (rA 3 exact + rB 2 exact = 5 of 3+3=6)
+        check("instances exact/total: 5/6" in out2,
+              "G4: instance count-mismatch counted over max — expect 5/6, got: %s" %
+              [l for l in out2.splitlines() if l.startswith("instances exact")])
+
+        # G5: identical dumps still PASS with equal totals (PASS path unaffected)
+        cgp3 = os.path.join(td, "cg3.json")
+        with open(cgp3, "w") as f:
+            json.dump(og_dump, f)
+        r3 = subprocess.run(["python3", cmp_path, ogp, cgp3],
+                            capture_output=True, text=True, timeout=60)
+        check(r3.returncode == 0 and "PASS" in r3.stdout,
+              "G5: identical synthetic dumps PASS (rc=%d)" % r3.returncode)
+        check("tile layers exact/total: 4/4" in r3.stdout,
+              "G6: PASS-path totals unchanged — expect 4/4, got: %s" %
+              [l for l in r3.stdout.splitlines() if "tile layers" in l])
+
+    # ==================================================================
     verdict = "PASS" if not failures else "FAIL"
     print("\n=== VERDICT: %s ===" % verdict)
     for e in evidence:
