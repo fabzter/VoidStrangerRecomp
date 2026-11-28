@@ -346,6 +346,73 @@ def main():
     check(rep6.verdict == "PASS",
           "H6b boot proceeds after re-sign")
 
+    # H9/H10: review I1 — pid-liveness gate, both directions
+    def make_dying_launch(fixture, world, die_after):
+        """Boot whose Mac_Runner dies silently die_after seconds after
+        launch — no ERROR lines, no exit code visible at pgrep granularity."""
+        def launch(app_path, log_path):
+            def pump():
+                shutil.copyfile(fixture, log_path)
+            for pid in world.boot:
+                if pid not in world.alive:
+                    world.alive.append(pid)
+            threading.Thread(target=pump, daemon=True).start()
+
+            def die():
+                time.sleep(die_after)
+                for pid in list(world.boot):
+                    if pid in world.alive:
+                        world.alive.remove(pid)
+            threading.Thread(target=die, daemon=True).start()
+            return None
+        return launch
+
+    # H9: healthy log but the runner dies silently mid-window -> FAIL crash
+    world9 = FakeWorld()
+    launch9 = make_dying_launch(FX_PASS, world9, die_after=0.4)
+    rep9 = bootcheck.verify(
+        fake_app, timeout=10, out_dir=os.path.join(scratch, "h9"),
+        screenshot=False, settle=1.0, poll_interval=0.02,
+        launch_fn=launch9, pids_fn=world9.pids, kill_fn=world9.kill,
+        sign_check_fn=lambda app: True)
+    check(rep9.verdict == "FAIL",
+          "H9a silent post-main-loop death -> FAIL despite clean log "
+          "(got %s)" % rep9.verdict)
+    check(rep9.runner_died is True,
+          "H9b BootReport flags runner_died")
+    check(rep9.failure_class == "crash-before-start",
+          "H9c silent death with no error signature classifies "
+          "crash-before-start (got %s)" % rep9.failure_class)
+    check(rep9.entering_main_loop is True,
+          "H9d log still shows main loop entry — the death is detected by "
+          "liveness, never the log")
+
+    # H10: runner stays alive through the whole window -> PASS preserved
+    world10 = FakeWorld()
+    launch10 = make_fake_launch(FX_PASS, world10)
+    rep10 = bootcheck.verify(
+        fake_app, timeout=10, out_dir=os.path.join(scratch, "h10"),
+        screenshot=False, settle=0.0, poll_interval=0.02,
+        launch_fn=launch10, pids_fn=world10.pids, kill_fn=world10.kill,
+        sign_check_fn=lambda app: True)
+    check(rep10.verdict == "PASS" and rep10.runner_died is False,
+          "H10 live runner + clean log still PASSes (got %s, died=%s)"
+          % (rep10.verdict, rep10.runner_died))
+    check(world10.killed == [40001],
+          "H10b teardown kills the surviving boot pid")
+
+    # H11: death WITH a GML error signature -> runtime class wins over crash
+    world11 = FakeWorld()
+    launch11 = make_dying_launch(FX_RUNTIME, world11, die_after=0.3)
+    rep11 = bootcheck.verify(
+        fake_app, timeout=10, out_dir=os.path.join(scratch, "h11"),
+        screenshot=False, settle=0.6, poll_interval=0.02,
+        launch_fn=launch11, pids_fn=world11.pids, kill_fn=world11.kill,
+        sign_check_fn=lambda app: True)
+    check(rep11.runner_died is True and rep11.failure_class == "runtime-GML-error",
+          "H11 error-signature death classifies runtime-GML-error, not crash "
+          "(precedence; got %s died=%s)" % (rep11.failure_class, rep11.runner_died))
+
     # H8: environment neutralization — prep_fn runs before launch, and the
     # default prep_env writes BOTH persistent-state keys for the bundle id
     prep_calls = []

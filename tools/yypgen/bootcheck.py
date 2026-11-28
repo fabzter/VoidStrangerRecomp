@@ -57,6 +57,19 @@ Facts encoded here (controller-verified 2026-11-28, boot probes):
    bootcheck writes both before every launch (prep_env) — it is a harness
    concern, never game content. The hang it fixes MUST NOT be misread as an
    asset/content error.
+10. LIVENESS GATE (review I1, 2026-11-28): the log-only PASS gate is blind to
+   a silent post-main-loop death — a native crash or early exit writes no
+   ERROR lines, so a dead game could otherwise read PASS. boot_pids are
+   tracked from first appearance through every poll iteration (never just at
+   teardown); once any boot pid has been seen, ALL of them vanishing before
+   the teardown scan means the runner died inside the observation window.
+   Verdict: dead-runner => FAIL regardless of log shape; classification
+   csv-missing > runtime-GML-error > crash-before-start, so the silent-death
+   case lands in crash-before-start only when no error signature explains
+   the death. Caveat documented: a process exiting cleanly inside the window
+   (Void Stranger never does — it runs until killed) is indistinguishable
+   from a crash at pgrep granularity; the classification errs toward FAIL,
+   never toward a false PASS.
 """
 
 import json
@@ -338,14 +351,15 @@ class BootReport:
         self.duration_s = kw.get("duration_s")
         self.timed_out = kw.get("timed_out", False)
         self.boot_pids = kw.get("boot_pids", [])
+        self.runner_died = kw.get("runner_died", False)
         self.error = kw.get("error")              # harness-level note, if any
 
     def summary(self):
         return ("verdict=%s class=%s run_start=%s main_loop=%s errors=%d "
-                "timed_out=%s duration=%.1fs"
+                "timed_out=%s runner_died=%s duration=%.1fs"
                 % (self.verdict, self.failure_class, self.run_start,
                    self.entering_main_loop, len(self.errors),
-                   self.timed_out, self.duration_s or -1))
+                   self.timed_out, self.runner_died, self.duration_s or -1))
 
     def to_dict(self):
         return {
@@ -363,6 +377,7 @@ class BootReport:
             "duration_s": self.duration_s,
             "timed_out": self.timed_out,
             "boot_pids": self.boot_pids,
+            "runner_died": self.runner_died,
             "error": self.error,
         }
 
@@ -380,10 +395,13 @@ def verify(app_path, timeout=30, out_dir=None, screenshot=True, settle=1.5,
       1. verify the deep-strict signature; ad-hoc re-sign when it fails
       2. snapshot pre-existing Mac_Runner pids
       3. open -n <app> --args -debugoutput <log> -output <log>
-      4. poll the log for Entering-main-loop / ERROR!!! up to timeout
+      4. poll the log for Entering-main-loop / ERROR!!! up to timeout,
+         tracking boot pids from first appearance through every iteration
       5. settle, screencapture evidence into out_dir
-      6. SIGKILL exactly the boot-pid difference
-      7. parse the final log, verdict, classify
+      6. liveness gate: once any boot pid was seen, all of them gone means
+         a silent in-window death — FAIL even when the log looks clean
+      7. SIGKILL exactly the surviving boot-pid difference
+      8. parse the final log, verdict, classify
 
     Every process/screenshot seam is injectable for tests.
     """
@@ -422,11 +440,16 @@ def verify(app_path, timeout=30, out_dir=None, screenshot=True, settle=1.5,
     pre_pids = set(pids_fn())
     launch_fn(app_path, log_path)
 
-    # 4. poll — completion is Entering-main-loop or a fast-fail ERROR!!!
+    # 4. poll — completion is Entering-main-loop or a fast-fail ERROR!!!.
+    #    Boot pids are tracked from first appearance through EVERY iteration:
+    #    a pid-set scan only at teardown would miss a crash-and-respawn race
+    #    and gives no liveness evidence at all.
     detected = None
     timed_out = True
+    tracked = set()
     deadline = started + timeout
     while time.time() < deadline:
+        tracked |= (set(pids_fn()) - pre_pids)
         if os.path.isfile(log_path):
             try:
                 with open(log_path, encoding="utf-8", errors="replace") as f:
@@ -457,20 +480,31 @@ def verify(app_path, timeout=30, out_dir=None, screenshot=True, settle=1.5,
         except BootcheckError:
             shot = None
 
-    # 6. kill exactly the boot difference, then let the runner flush
+    # 6/7. liveness gate, then kill exactly the surviving boot difference.
+    #    runner_died requires a positive sighting first (tracked nonempty):
+    #    a runner that never even appears is already crash-before-start by
+    #    the log shape, and pid evidence is inconclusive for it.
     post_pids = set(pids_fn())
     boot_pids = sorted(post_pids - pre_pids)
+    tracked |= set(boot_pids)
+    alive_tracked = [pid for pid in tracked if pid in post_pids]
+    runner_died = bool(tracked) and not alive_tracked
     for pid in boot_pids:
         kill_fn(pid)
     time.sleep(0.3)
 
-    # 7. final parse + verdict
+    # 8. final parse + verdict. Classification precedence csv > runtime >
+    # crash: error signatures explain a death when both are present; only a
+    # death with NO error signature lands in crash-before-start.
     if os.path.isfile(log_path):
         parsed = parse_log(log_path)
     else:
         parsed = parse_log("")
     cls = classify(parsed)
-    verdict = "PASS" if (passes(parsed) and not timed_out) else "FAIL"
+    if runner_died and cls is None:
+        cls = CLASS_CRASH
+    verdict = "PASS" if (passes(parsed) and not timed_out
+                         and not runner_died) else "FAIL"
 
     return BootReport(
         verdict=verdict,
@@ -487,6 +521,7 @@ def verify(app_path, timeout=30, out_dir=None, screenshot=True, settle=1.5,
         duration_s=time.time() - started,
         timed_out=timed_out,
         boot_pids=boot_pids,
+        runner_died=runner_died,
     )
 
 
