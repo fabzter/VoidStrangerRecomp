@@ -103,6 +103,11 @@ def verify_donor_sha256(donor_dir):
 
 def run_playback(datawin_dir, label, workdir):
     """Run butterscotch input playback headless. Returns (log_path, dump_path, save_dir)."""
+    # Normalize to absolute: the runner is launched with cwd=datawin_dir, so a
+    # RELATIVE datawin path would resolve doubly (out/x/out/x/data.win) and the
+    # leg would silently fail to boot. Verified 2026-11-27: relative --rebuilt
+    # produced exactly that failure mode.
+    datawin_dir = os.path.abspath(datawin_dir)
     save_dir = tempfile.mkdtemp(prefix=f"bt-save-{label}-", dir=workdir)
     log_path = os.path.join(workdir, f"bt-{label}.log")
     dump_path = os.path.join(workdir, f"bt-{label}-f{EXIT_FRAME - 1}.json")
