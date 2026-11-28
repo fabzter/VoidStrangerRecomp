@@ -21,8 +21,10 @@
 #                    (spikes/moderngm-test) — input injection on the oracle is
 #                    unproven, so this stage never affects the verdict
 #
-# Exit 0 = PASS (no divergence), 1 = FAIL (behavioral divergence, diff summary
-# printed), 2 = environment/harness error.
+# Exit 0 = PASS (no divergence), 1 = FAIL — either behavioral divergence (diff
+# summary printed) or a DEGRADED REBUILD (tree edits dropped/unsupported, named
+# per-item from rebuild-report.json before any behavioral stage runs),
+# 2 = environment/harness error.
 #
 # All artifacts land in out/verify/<timestamp>/ — nothing is deleted.
 
@@ -53,7 +55,8 @@ options:
                     oracle boot (opens a game window briefly)
   -h, --help        this help
 
-exit: 0 PASS, 1 behavioral divergence, 2 harness error
+exit: 0 PASS, 1 FAIL (behavioral divergence OR degraded rebuild — tree edits
+  dropped/unsupported, named from the rebuild report), 2 harness error
 EOF
 }
 
@@ -110,20 +113,87 @@ VERDICT=PASS
 SUMMARY=""
 
 # ---------- stage 1: rebuild ----------
+# --verify-roundtrip is mandatory here: room representability through the
+# write+read serialization cycle is part of the rebuild contract, and the
+# report check below hard-fails when the roundtrip section is absent.
 stage_log "stage 1/3: rebuild tree/ -> data.win"
 T0=$(date +%s)
 mkdir -p "$OUT/rebuilt"
-if "$VSTOOL" rebuild --tree "$TREE" --donor "$DONOR" --out "$OUT/rebuilt" \
-        > "$OUT/rebuild.log" 2>&1; then
-    stage_log "  rebuild OK ($(($(date +%s) - T0))s) — report: $OUT/rebuilt/rebuild-report.json"
-else
-    stage_log "  REBUILD FAILED (see $OUT/rebuild.log)"
+REBUILD_RC=0
+"$VSTOOL" rebuild --tree "$TREE" --donor "$DONOR" --out "$OUT/rebuilt" --verify-roundtrip \
+        > "$OUT/rebuild.log" 2>&1 || REBUILD_RC=$?
+if [ "$REBUILD_RC" != 0 ]; then
+    stage_log "  REBUILD FAILED (rc=$REBUILD_RC, see $OUT/rebuild.log)"
     echo ""
     echo "=== VERDICT: FAIL (rebuild stage) ==="
     tail -20 "$OUT/rebuild.log" >&2 || true
     exit 1
 fi
+stage_log "  rebuild rc=0 ($(($(date +%s) - T0))s) — report: $OUT/rebuilt/rebuild-report.json"
 [ -f "$OUT/rebuilt/data.win" ] || fail_hard "rebuild produced no data.win"
+
+# The rebuild REPORT is authoritative — the exit code alone proves NOTHING:
+# vstool rebuild exits 0 even when entries bytecode-pin, assets error, or
+# tree files are missing/unmapped/unsupported. In every one of those cases
+# donor bytes ship in the affected slots, the output is behaviorally
+# byte-identical to the original, and playback+smoke PASS — the user's edit
+# silently does not exist. Parse every degradation surface and fail the gate
+# NAMING exactly what dropped, before any behavioral stage runs.
+REPORT="$OUT/rebuilt/rebuild-report.json"
+set +e
+REPORT_PROBLEMS="$(python3 - "$REPORT" <<'GATEPYEOF'
+import json
+import sys
+
+try:
+    rep = json.load(open(sys.argv[1]))
+except Exception as ex:
+    print(f"report unreadable: {ex}", file=sys.stderr)
+    sys.exit(2)
+
+problems = []
+for p in rep.get("pinned") or []:
+    problems.append(f"pinned: {p.get('entry')} — {str(p.get('error'))[:200]}")
+gml = rep.get("gml") or {}
+for u in gml.get("unmappedTreeFiles") or []:
+    problems.append(f"unmapped tree gml file: {u} (no matching code entry — content cannot land)")
+for section, sec in (rep.get("assetDiff") or {}).items():
+    sec = sec or {}
+    for e in sec.get("errors") or []:
+        problems.append(f"assetDiff.{section} error: {str(e)[:200]}")
+    for u in sec.get("unmappedTreeFiles") or []:
+        problems.append(f"assetDiff.{section} unmapped tree file: {u}")
+    for m in sec.get("missingTreeFiles") or []:
+        problems.append(f"assetDiff.{section} missing tree file: {m}")
+for ud in rep.get("unsupportedDiffs") or []:
+    problems.append(f"unsupported edit: {str(ud)[:200]}")
+rr = rep.get("roomRoundtripMismatches")
+if rr:
+    for r in rr:
+        problems.append(f"room roundtrip mismatch: {r} (tree room content lost through write+read)")
+elif rr is None:
+    problems.append("roomRoundtripMismatches absent — rebuild ran WITHOUT --verify-roundtrip; the gate requires it")
+
+for p in problems:
+    print(p)
+sys.exit(1 if problems else 0)
+GATEPYEOF
+)"
+CHECK_RC=$?
+set -e
+if [ "$CHECK_RC" = 2 ]; then
+    fail_hard "rebuild-report.json missing or malformed after a rc=0 rebuild — the builder's output contract is broken"
+fi
+if [ "$CHECK_RC" != 0 ]; then
+    stage_log "  REBUILD DEGRADED — tree edits dropped or unsupported:"
+    echo ""
+    echo "=== VERDICT: FAIL (rebuild stage — tree edits did not land; NOT a behavioral-divergence verdict) ==="
+    echo "$REPORT_PROBLEMS" >&2
+    echo "" >&2
+    echo "full report: $REPORT" >&2
+    exit 1
+fi
+stage_log "  rebuild report clean: 0 pinned, 0 asset errors, 0 unmapped/missing tree files, 0 unsupported edits, roundtrip verified"
 
 # ---------- stage 2+3 in parallel: playback diff & smoke ----------
 PB_RC=0
