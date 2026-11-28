@@ -107,23 +107,25 @@ def main():
     os.makedirs(scratch, exist_ok=True)
     print(f"scratch: {scratch}")
 
-    # Scratch gml copy: hardlink tree/gml so enrichment exercises exactly the
-    # hardlink-danger shape (replace-write or corruption). Include tree/project.json
-    # presence is not needed — enrich works on the gml dir alone.
+    # Scratch gml corpus: hardlinked from the PRISTINE extraction
+    # (decompiled/code/CodeEntries) — NOT from tree/gml. The canonical tree is
+    # permanently enriched after Task 6; the pre-enrichment baseline exists
+    # only in the extraction artifacts. Hardlinks exercise exactly the
+    # replace-write-or-corruption danger shape.
     test_gml = os.path.join(scratch, "gml")
     os.makedirs(test_gml, exist_ok=True)
     n_linked = 0
-    for entry in os.listdir(os.path.join(TREE, "gml")):
+    for entry in os.listdir(ENTRIES):
         if not entry.endswith(".gml"):
             continue
-        src = os.path.join(TREE, "gml", entry)
+        src = os.path.join(ENTRIES, entry)
         dst = os.path.join(test_gml, entry)
         try:
             os.link(src, dst)
         except OSError:
             shutil.copyfile(src, dst)
         n_linked += 1
-    ok(f"scratch gml corpus: {n_linked} entries hardlinked/copied from tree/gml")
+    ok(f"scratch gml corpus: {n_linked} entries hardlinked/copied from the pristine extraction")
 
     # Pre-enrichment sha256 of every file — the byte-exactness oracle.
     import hashlib
@@ -364,15 +366,23 @@ def main():
     # (g) idempotency: second run is a no-op
     # ------------------------------------------------------------------
     print("running second enrichment pass (idempotency) ...", flush=True)
+    first_run_map = json.load(open(map_path)).get("files", {}) if os.path.isfile(map_path) else {}
+    map_bytes_pre = open(map_path, "rb").read() if os.path.isfile(map_path) else None
     result2 = enrich.enrich_tree(test_gml, repo_root=REPO)
     post2_divergent = 0
     for entry in sample:
         cur = open(os.path.join(test_gml, entry), "rb").read()
         # after the second run files must still reverse to the SAME originals
-        finfo = (json.load(open(map_path)).get("files", {}) or {}).get(entry)
+        # through the FIRST run's map — which must itself be preserved
+        finfo = first_run_map.get(entry)
         restored = enrich.reverse_enrich_bytes(cur, finfo) if finfo else cur
         if restored != pre_bytes[entry]:
             post2_divergent += 1
+    if map_bytes_pre is not None and os.path.isfile(map_path):
+        if open(map_path, "rb").read() == map_bytes_pre:
+            ok("idempotency: reverse map preserved byte-identically across the second pass")
+        else:
+            bad("idempotency: reverse map changed on the second pass — provenance chain broken")
     if result2 and result2.get("total_substitutions", 0) == 0:
         ok("idempotency: second enrichment pass performs zero substitutions")
     elif result2:

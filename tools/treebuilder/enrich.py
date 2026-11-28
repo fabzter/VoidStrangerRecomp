@@ -846,7 +846,17 @@ def enrich_tree(gml_dir, repo_root=REPO):
         fam.setdefault(obj, {})[fname] = (text, masked)
     fam_idents = build_family_flow(fam)
 
-    reverse_map = {"version": 1, "files": {}}
+    # Idempotency/provenance rule: an existing reverse map is LOADED and
+    # preserved — never reinitialized. A second pass over an already-enriched
+    # corpus performs zero substitutions and leaves the map intact, keeping
+    # byte-exact provenance anchored to the ORIGINAL pre-enrichment bytes.
+    # Rewriting a fresh empty map would silently corrupt provenance.
+    map_path = os.path.join(gml_dir, "_enrichment.json")
+    if os.path.isfile(map_path):
+        reverse_map = json.load(open(map_path))
+        reverse_map.setdefault("files", {})
+    else:
+        reverse_map = {"version": 1, "files": {}}
     stats = {
         "files_touched": 0,
         "total_substitutions": 0,
@@ -882,9 +892,11 @@ def enrich_tree(gml_dir, repo_root=REPO):
         stats["files"][fname] = fstats
 
     if reverse_map["files"]:
-        map_path = os.path.join(gml_dir, "_enrichment.json")
         payload = json.dumps(reverse_map, indent=1).encode("utf-8")
-        replace_write_bytes(map_path, payload)
+        # only rewrite when content changed (idempotent second runs leave the
+        # file byte-identical without touching it at all)
+        if not os.path.isfile(map_path) or open(map_path, "rb").read() != payload:
+            replace_write_bytes(map_path, payload)
 
     return stats
 

@@ -56,13 +56,34 @@ and testable: reverse-enriching `tree/gml/` through the reverse map must reprodu
 pre-enrichment bytes; Task 6 updates the content test to compare through that mapping.
 The compile-verify + differential re-run gate (Task 6 step 3) is the behavioral safety net.
 
-### 1.2 Numeric asset references stay numeric in Phase 1
+### 1.2 Numeric asset references — enrichment layer (Task 6, implemented)
 
-GML in the tree contains numeric asset indices exactly as decompiled (`audio_play_sound(107, …)`,
-sprite indices, etc.). Resolving them to names is a separate, reversible, annotated pass
-(Task 6) — never folded into the base tree. Rationale: numeric references are index-stable
-because `project.json` pins asset order arrays verbatim (§1.4); the base tree is therefore
-correct as-is, and enrichment is an ergonomic layer with a proven reverse mapping.
+The pre-enrichment baseline keeps numeric asset indices exactly as decompiled
+(`push_sfx = 107`, sprite indices in variable assignments, etc.). Resolving them to
+names is a separate, reversible, annotated pass — never folded into the base tree.
+Rationale: numeric references are index-stable because `project.json` pins asset order
+arrays verbatim (§1.4); the base tree is therefore correct as-is, and enrichment is an
+ergonomic layer with a proven reverse mapping.
+
+**Task 6 shipped this layer** (`tools/treebuilder/enrich.py`, verified by
+`tools/tests/test_enrichment.py`):
+
+- `UnknownEnum.Value_N` member accesses in context-unambiguous positions are renamed
+  to confidence-rated members per `docs/enum-analysis.md` §4 (`pstate.*`, `estate.*`,
+  `ostate.*`, `nstate.*`, `menutype.*`), and a real per-file GML enum declaration with
+  EXPLICIT values (the tables have holes) is emitted for every domain a file uses.
+  `enum UnknownEnum` is dropped when all of a file's uses are classified. Conservative
+  boundaries: battle objects, `obj_player_testtest`, floor objects and non-player
+  `.state` uses stay synthetic; menu page-constant payloads are never conflated into
+  element types.
+- Numeric asset literals in typed positions (direct typed positions plus variables
+  whose object-family uses are exclusively asset-typed, e.g. `push_sfx = 107` →
+  `snd_push`) become asset names.
+- Every substitution is logged in `tree/gml/_enrichment.json` as spans over the final
+  text; reverse-enriching restores the exact pre-enrichment bytes (Ledger Ruling 2).
+  Both gates hold: `vstool rebuild` on the enriched tree recompiles 10,134/10,134
+  roots with zero new failures vs baseline, and the butterscotch differential playback
+  stays zero-diff.
 
 ### 1.3 Sprite meta.json schema
 
