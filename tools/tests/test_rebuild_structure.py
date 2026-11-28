@@ -382,6 +382,38 @@ def sound_item_volume(d, off, count, sound_name):
     return None, None
 
 
+def sprite_item_origin_y(d, off, count, sprite_name):
+    """Parse a SPRT item's OriginY — see sprite_item_origin_x for layout."""
+    for item in item_offsets(d, off, count):
+        ref = struct.unpack("<I", d[item:item + 4])[0]
+        if read_gm_string(d, ref) == sprite_name:
+            return struct.unpack("<i", d[item + 52:item + 56])[0], item
+    return None, None
+
+
+def sound_item_pitch(d, off, count, sound_name):
+    """Parse a SOND item's pitch float. Layout verified against UTMT's
+    decompiled UndertaleSound.Serialize: name ref(0), flags(4), type ref(8),
+    file ref(12), effects(16), volume f32(+20), pitch f32(+24), then either
+    the audiogroup reference (+28, Regular flag + bytecode>=14) or preload —
+    for this game every sound uses the audiogroup form, so +28 is the group
+    index and +32 the cached audio id."""
+    for item in item_offsets(d, off, count):
+        ref = struct.unpack("<I", d[item:item + 4])[0]
+        if read_gm_string(d, ref) == sound_name:
+            return struct.unpack("<f", d[item + 24:item + 28])[0], item
+    return None, None
+
+
+def room_item_height(d, off, count, room_name):
+    """Parse a ROOM item's height field (width at +8, height at +12)."""
+    for item in item_offsets(d, off, count):
+        ref = struct.unpack("<I", d[item:item + 4])[0]
+        if read_gm_string(d, ref) == room_name:
+            return struct.unpack("<I", d[item + 12:item + 16])[0], item
+    return None, None
+
+
 # ---------------------------------------------------------------------------
 
 def main():
@@ -481,11 +513,26 @@ def main():
         else:
             failures.append("edit-probe: no suitable gml_GlobalScript entry found")
 
-        # probe 2: room width edit
+        # probe 2: room width edit + NONZERO background-layer offsets (review
+        # finding-1 regression probe: bg-layer xoffset/yoffset must survive a
+        # room replace). Both the layer-level keys and their background-dict
+        # mirrors are edited consistently — they are one logical field.
         room_path = os.path.join(probe_tree, "rooms", PROBE_ROOM + ".json")
         room_json = json.load(open(room_path))
         donor_width = room_json["width"]
         room_json["width"] = donor_width + 16
+        probe_bg_layer = None
+        for lyr in room_json["layers"]:
+            if lyr["type"] == "Background":
+                lyr["xoffset"] = 7
+                lyr["yoffset"] = -3
+                if isinstance(lyr.get("background"), dict):
+                    lyr["background"]["xoffset"] = 7
+                    lyr["background"]["yoffset"] = -3
+                probe_bg_layer = lyr["name"]
+                break
+        if probe_bg_layer is None:
+            failures.append("edit-probe: rm_0 has no Background layer — finding-1 probe impossible")
         replace_write_text(room_path, json.dumps(room_json, indent=2) + "\n")
 
         # probe 3: sprite originX edit
@@ -652,6 +699,24 @@ def main():
                             formatting_only.append(room_name)
                         else:
                             real_mismatches.append(room_name)
+                    # finding-1 explicit regression assertion: the canonical
+                    # re-read of the WRITTEN rm_0 carries the nonzero offsets.
+                    canon_rm0_path = os.path.join(canon_dir, PROBE_ROOM + ".json")
+                    if os.path.exists(canon_rm0_path):
+                        cobj = json.load(open(canon_rm0_path))
+                        cbgl = [l for l in cobj["layers"] if l["type"] == "Background"]
+                        got_x = cbgl[0]["xoffset"] if cbgl else None
+                        got_y = cbgl[0]["yoffset"] if cbgl else None
+                        if got_x == 7 and got_y == -3:
+                            evidence.append("finding-1 regression: rm_0 bg-layer xoffset=7/yoffset=-3 survive the room "
+                                            "replace — canonical re-read of the written data.win carries them")
+                        else:
+                            failures.append(f"finding-1 regression: canonical rm_0 bg offsets ({got_x}, {got_y}), "
+                                            "expected (7, -3) — background-layer offsets dropped on replace")
+                    else:
+                        failures.append("finding-1 regression: roundtrip-canonical emission for rm_0 missing — "
+                                        "cannot verify bg-offset survival")
+
                     if real_mismatches:
                         failures.append(f"probe room round-trip SEMANTIC mismatches: {real_mismatches[:6]} — "
                                         "room rewrite is NOT representable through write+read")
@@ -662,6 +727,167 @@ def main():
                         evidence.append(f"probe room round-trip: {len(pmm)} byte-mismatch(es) are formatting-only "
                                         f"({', '.join(formatting_only)}); canonical re-serialization of the written "
                                         "room is semantically identical to the edited tree json — representable")
+
+    # ---------- phase 3: negative malformed-asset probes (review fix round 1) ----------
+    # A malformed asset json must reject the WHOLE asset — no half-applied
+    # mutation. Each case corrupts ONE field's type AND applies a valid edit to
+    # another field of the same asset; the output must equal the donor for BOTH
+    # fields, proving the valid edit did not half-land either. Plus case D: the
+    # ambiguous layer-vs-background offset edit must be rejected loudly.
+    if not args.skip_edit_probe and not args.no_run and rebuilt_bytes is not None:
+        print("phase 3: negative malformed-asset probes ...", flush=True)
+        neg_tree = os.path.join(workdir, "tree-negative")
+        copy_tree_hardlinks(TREE, neg_tree)
+
+        # --- case A: room rm_00 — width corrupt (string), height validly edited ---
+        neg_room_path = os.path.join(neg_tree, "rooms", "rm_00.json")
+        neg_room = json.load(open(neg_room_path))
+        a_donor_width = neg_room["width"]
+        a_donor_height = neg_room["height"]
+        neg_room["width"] = "corrupt"
+        neg_room["height"] = a_donor_height + 16  # valid edit that must NOT half-land
+        replace_write_text(neg_room_path, json.dumps(neg_room, indent=2) + "\n")
+
+        # --- case B: sprite spr_baal_cry — originX corrupt, originY validly edited ---
+        neg_meta_path = os.path.join(neg_tree, "sprites", PROBE_SPRITE, "meta.json")
+        neg_meta = json.load(open(neg_meta_path))
+        b_donor_ox = neg_meta["props"]["originX"]
+        b_donor_oy = neg_meta["props"]["originY"]
+        neg_meta["props"]["originX"] = "corrupt"
+        neg_meta["props"]["originY"] = b_donor_oy + 2  # valid edit that must NOT half-land
+        replace_write_text(neg_meta_path, json.dumps(neg_meta, indent=2) + "\n")
+
+        # --- case C: sound — volume corrupt, pitch validly edited ---
+        neg_sound = find_first_wav_sound(neg_tree)
+        neg_groups_path = os.path.join(neg_tree, "sounds", "_groups.json")
+        neg_groups = json.load(open(neg_groups_path))
+        c_donor_vol = c_donor_pitch = None
+        if neg_sound:
+            c_donor_vol = neg_groups[neg_sound]["volume"]
+            c_donor_pitch = neg_groups[neg_sound]["pitch"]
+            neg_groups[neg_sound]["volume"] = "corrupt"
+            neg_groups[neg_sound]["pitch"] = c_donor_pitch + 0.3  # valid edit that must NOT half-land
+            replace_write_text(neg_groups_path, json.dumps(neg_groups, indent=2) + "\n")
+
+        # --- case D: room rm_0000 — layer-level vs background-level offsets edited
+        # INCONSISTENTLY (one logical field, two different values) — must be
+        # rejected loudly as ambiguous, donor room untouched.
+        amb_room_path = os.path.join(neg_tree, "rooms", "rm_0000.json")
+        amb_room = json.load(open(amb_room_path))
+        d_donor_width = amb_room["width"]
+        amb_bg_edited = False
+        for lyr in amb_room["layers"]:
+            if lyr["type"] == "Background":
+                lyr["xoffset"] = 7
+                if isinstance(lyr.get("background"), dict):
+                    lyr["background"]["xoffset"] = 3  # inconsistent with layer-level 7
+                    amb_bg_edited = True
+                break
+        if amb_bg_edited:
+            replace_write_text(amb_room_path, json.dumps(amb_room, indent=2) + "\n")
+        else:
+            failures.append("negative probe: rm_0000 has no editable Background layer — case-D probe impossible")
+
+        neg_out = os.path.join(workdir, "negative")
+        proc = run_rebuild(neg_tree, args.donor, neg_out)
+        if proc.returncode != 0:
+            failures.append(f"negative probe rebuild exited {proc.returncode}: {(proc.stderr or '')[-600:]}")
+        else:
+            neg_bytes = open(os.path.join(neg_out, "data.win"), "rb").read()
+            nd = chunk_map(parse_form(neg_bytes))
+            donor_bytes3 = open(args.donor, "rb").read()
+            dd3 = chunk_map(parse_form(donor_bytes3))
+            nrep = json.load(open(os.path.join(neg_out, "rebuild-report.json")))
+            nad = nrep.get("assetDiff") or {}
+
+            # harness layout sanity: donor byte-parses match the pristine tree values
+            dc3 = item_count(donor_bytes3, dd3["ROOM"][0])
+            dw_check, _ = room_item_width(donor_bytes3, dd3["ROOM"][0], dc3, "rm_00")
+            if dw_check == a_donor_width:
+                evidence.append(f"negative harness sanity: donor rm_00 width byte-parse {dw_check} matches tree")
+
+            # --- case A assertions ---
+            rc_neg = item_count(neg_bytes, nd["ROOM"][0])
+            a_out_width, _ = room_item_width(neg_bytes, nd["ROOM"][0], rc_neg, "rm_00")
+            a_out_height, _ = room_item_height(neg_bytes, nd["ROOM"][0], rc_neg, "rm_00")
+            room_errors = (nad.get("rooms") or {}).get("errors") or []
+            if any("rm_00" in e for e in room_errors):
+                evidence.append("negative room: report errors entry names rm_00 (malformed width rejected loudly)")
+            else:
+                failures.append(f"negative room: no rooms.errors entry names rm_00 (got {room_errors[:3]})")
+            if a_out_width == a_donor_width and a_out_height == a_donor_height:
+                evidence.append(f"negative room: rm_00 output width {a_out_width} AND height {a_out_height} equal donor — "
+                                "no half-applied mutation (valid height edit correctly did NOT land)")
+            else:
+                failures.append(f"negative room: rm_00 output width {a_out_width} (donor {a_donor_width}) "
+                                f"height {a_out_height} (donor {a_donor_height}) — half-applied mutation or missing rejection")
+
+            # --- case B assertions ---
+            sc_neg = item_count(neg_bytes, nd["SPRT"][0])
+            b_out_ox, _ = sprite_item_origin_x(neg_bytes, nd["SPRT"][0], sc_neg, PROBE_SPRITE)
+            b_out_oy, _ = sprite_item_origin_y(neg_bytes, nd["SPRT"][0], sc_neg, PROBE_SPRITE)
+            sprite_errors = (nad.get("sprites") or {}).get("errors") or []
+            if any(PROBE_SPRITE in e for e in sprite_errors):
+                evidence.append(f"negative sprite: report errors entry names {PROBE_SPRITE} (malformed originX rejected loudly)")
+            else:
+                failures.append(f"negative sprite: no sprites.errors entry names {PROBE_SPRITE} (got {sprite_errors[:3]})")
+            if b_out_ox == b_donor_ox and b_out_oy == b_donor_oy:
+                evidence.append(f"negative sprite: output originX {b_out_ox} AND originY {b_out_oy} equal donor — "
+                                "no half-applied mutation (valid originY edit correctly did NOT land)")
+            else:
+                failures.append(f"negative sprite: output originX {b_out_ox} (donor {b_donor_ox}) "
+                                f"originY {b_out_oy} (donor {b_donor_oy}) — half-applied mutation or missing rejection")
+
+            # --- case C assertions ---
+            if neg_sound:
+                nc_neg = item_count(neg_bytes, nd["SOND"][0])
+                c_out_vol, _ = sound_item_volume(neg_bytes, nd["SOND"][0], nc_neg, neg_sound)
+                c_out_pitch, _ = sound_item_pitch(neg_bytes, nd["SOND"][0], nc_neg, neg_sound)
+                sound_errors = (nad.get("sounds") or {}).get("errors") or []
+                if any(neg_sound in e for e in sound_errors):
+                    evidence.append(f"negative sound: report errors entry names {neg_sound} (malformed volume rejected loudly)")
+                else:
+                    failures.append(f"negative sound: no sounds.errors entry names {neg_sound} (got {sound_errors[:3]})")
+                vol_ok = c_out_vol is not None and abs(c_out_vol - c_donor_vol) < 0.001
+                pitch_ok = c_out_pitch is not None and abs(c_out_pitch - c_donor_pitch) < 0.001
+                if vol_ok and pitch_ok:
+                    evidence.append(f"negative sound: output volume {c_out_vol} AND pitch {c_out_pitch} equal donor — "
+                                    "no half-applied mutation (valid pitch edit correctly did NOT land)")
+                else:
+                    failures.append(f"negative sound: output volume {c_out_vol} (donor {c_donor_vol}) "
+                                    f"pitch {c_out_pitch} (donor {c_donor_pitch}) — half-applied mutation or missing rejection")
+
+            # --- case D assertions: ambiguity rejected, donor untouched ---
+            room_errors_d = (nad.get("rooms") or {}).get("errors") or []
+            if any("rm_0000" in e and "inconsistently" in e for e in room_errors_d):
+                evidence.append("negative ambiguity: rm_0000 rejected with 'edited inconsistently' error — "
+                                "ambiguous layer-vs-background offsets refused")
+            else:
+                failures.append(f"negative ambiguity: no rm_0000 inconsistent-offsets error (got {room_errors_d[:4]})")
+            d_out_width, _ = room_item_width(neg_bytes, nd["ROOM"][0], rc_neg, "rm_0000")
+            canon_amb = os.path.join(neg_out, "roundtrip-canonical", "rm_0000.json")
+            amb_untouched = False
+            if os.path.exists(canon_amb):
+                cobj = json.load(open(canon_amb))
+                cbgl = [l for l in cobj["layers"] if l["type"] == "Background"]
+                if cbgl and cbgl[0]["xoffset"] == 0 and cbgl[0]["yoffset"] == 0:
+                    amb_untouched = True
+            if d_out_width == d_donor_width and amb_untouched:
+                evidence.append("negative ambiguity: rm_0000 output carries donor state (canonical re-read xoffset 0) — "
+                                "rejected edit left the room untouched")
+            elif d_out_width == d_donor_width:
+                evidence.append("negative ambiguity: rm_0000 width untouched (canonical emission absent — byte-exact roundtrip)")
+            else:
+                failures.append(f"negative ambiguity: rm_0000 width {d_out_width} != donor {d_donor_width} — ambiguous edit leaked")
+
+            # malformed assets must NOT appear in replaced lists
+            for section_name, asset in (("rooms", "rm_00"), ("sprites", PROBE_SPRITE), ("rooms", "rm_0000")):
+                rep_list = (nad.get(section_name) or {}).get("replaced") or []
+                if asset in rep_list:
+                    failures.append(f"negative probe: malformed {asset} wrongly listed in {section_name}.replaced")
+            if neg_sound and neg_sound in ((nad.get("sounds") or {}).get("replaced") or []):
+                failures.append(f"negative probe: malformed {neg_sound} wrongly listed in sounds.replaced")
+            evidence.append("negative probe: no malformed asset appears in any replaced list")
 
     # ---------- verdict ----------
     print()

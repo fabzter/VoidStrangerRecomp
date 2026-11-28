@@ -1050,6 +1050,11 @@ namespace vstool
             return section;
         }
 
+        // Two-phase sprite replacement (review finding: no half-applied mutation).
+        // Phase 1 extracts and validates EVERY value from meta.json first; any
+        // schema/type/enum error throws BEFORE a single donor field is touched,
+        // and the caller's catch reports the sound as a loud error with the
+        // donor asset untouched. Phase 2 then applies the staged values.
         private void DiffOneSprite(string name, UndertaleSprite sprite, JsonElement meta, AssetDiffSection section)
         {
             var differences = new List<string>();
@@ -1057,103 +1062,63 @@ namespace vstool
 
             JsonElement props = meta.GetProperty("props");
 
-            // --- scalar comparisons (donor vs tree) ---
-            bool ScalarU32(string key, uint donor, Action<uint> apply)
-            {
-                if (!props.TryGetProperty(key, out JsonElement el))
-                {
-                    section.Errors.Add($"sprite {name}: props.{key} absent — malformed meta.json (key is part of the contracted schema)");
-                    return false;
-                }
-                uint tree = el.GetUInt32();
-                if (tree == donor) return false;
-                differences.Add(key);
-                apply(tree);
-                return true;
-            }
-            bool ScalarI32(string key, int donor, Action<int> apply)
-            {
-                if (!props.TryGetProperty(key, out JsonElement el))
-                {
-                    section.Errors.Add($"sprite {name}: props.{key} absent — malformed meta.json (key is part of the contracted schema)");
-                    return false;
-                }
-                int tree = el.GetInt32();
-                if (tree == donor) return false;
-                differences.Add(key);
-                apply(tree);
-                return true;
-            }
-            bool ScalarBool(string key, bool donor, Action<bool> apply)
-            {
-                if (!props.TryGetProperty(key, out JsonElement el))
-                {
-                    section.Errors.Add($"sprite {name}: props.{key} absent — malformed meta.json (key is part of the contracted schema)");
-                    return false;
-                }
-                bool tree = el.GetBoolean();
-                if (tree == donor) return false;
-                differences.Add(key);
-                apply(tree);
-                return true;
-            }
+            // ============ PHASE 1 — extraction/validation only ============
+            uint width = props.GetProperty("width").GetUInt32();
+            uint height = props.GetProperty("height").GetUInt32();
+            int marginLeft = props.GetProperty("marginLeft").GetInt32();
+            int marginRight = props.GetProperty("marginRight").GetInt32();
+            int marginTop = props.GetProperty("marginTop").GetInt32();
+            int marginBottom = props.GetProperty("marginBottom").GetInt32();
+            bool transparent = props.GetProperty("transparent").GetBoolean();
+            bool smooth = props.GetProperty("smooth").GetBoolean();
+            bool preload = props.GetProperty("preload").GetBoolean();
+            uint bboxMode = props.GetProperty("bboxMode").GetUInt32();
+            int originX = props.GetProperty("originX").GetInt32();
+            int originY = props.GetProperty("originY").GetInt32();
 
-            ScalarU32("width", sprite.Width, v => sprite.Width = v);
-            ScalarU32("height", sprite.Height, v => sprite.Height = v);
-            ScalarI32("marginLeft", sprite.MarginLeft, v => sprite.MarginLeft = v);
-            ScalarI32("marginRight", sprite.MarginRight, v => sprite.MarginRight = v);
-            ScalarI32("marginTop", sprite.MarginTop, v => sprite.MarginTop = v);
-            ScalarI32("marginBottom", sprite.MarginBottom, v => sprite.MarginBottom = v);
-            ScalarBool("transparent", sprite.Transparent, v => sprite.Transparent = v);
-            ScalarBool("smooth", sprite.Smooth, v => sprite.Smooth = v);
-            ScalarBool("preload", sprite.Preload, v => sprite.Preload = v);
-            ScalarU32("bboxMode", sprite.BBoxMode, v => sprite.BBoxMode = v);
-            ScalarI32("originX", sprite.OriginX, v => sprite.OriginX = v);
-            ScalarI32("originY", sprite.OriginY, v => sprite.OriginY = v);
-
+            UndertaleSprite.SepMaskType? sepMasks = null;
             if (props.TryGetProperty("separateMasks", out JsonElement sepEl))
             {
                 string treeSep = sepEl.GetString() ?? "";
-                if (!string.Equals(treeSep, sprite.SepMasks.ToString(), StringComparison.Ordinal))
-                {
-                    if (Enum.TryParse<UndertaleSprite.SepMaskType>(treeSep, out var parsed))
-                    {
-                        differences.Add("separateMasks");
-                        sprite.SepMasks = parsed;
-                    }
-                    else
-                    {
-                        section.Errors.Add($"sprite {name}: separateMasks '{treeSep}' is not a valid SepMaskType — kept donor value");
-                    }
-                }
+                if (!Enum.TryParse<UndertaleSprite.SepMaskType>(treeSep, out var parsedSep))
+                    throw new InvalidDataException($"sprite {name}: separateMasks '{treeSep}' is not a valid SepMaskType — " +
+                        "asset rejected, donor sprite untouched");
+                sepMasks = parsedSep;
             }
 
+            AnimSpeedType? playbackSpeedType = null;
             if (props.TryGetProperty("playbackSpeedType", out JsonElement speedTypeEl))
             {
                 string treeType = speedTypeEl.GetString() ?? "";
-                if (!string.Equals(treeType, sprite.GMS2PlaybackSpeedType.ToString(), StringComparison.Ordinal))
-                {
-                    if (Enum.TryParse<AnimSpeedType>(treeType, out var parsed))
-                    {
-                        differences.Add("playbackSpeedType");
-                        sprite.GMS2PlaybackSpeedType = parsed;
-                    }
-                    else
-                    {
-                        section.Errors.Add($"sprite {name}: playbackSpeedType '{treeType}' invalid — kept donor value");
-                    }
-                }
+                if (!Enum.TryParse<AnimSpeedType>(treeType, out var parsedType))
+                    throw new InvalidDataException($"sprite {name}: playbackSpeedType '{treeType}' invalid — " +
+                        "asset rejected, donor sprite untouched");
+                playbackSpeedType = parsedType;
             }
 
+            float? speed = null;
             if (meta.TryGetProperty("speed", out JsonElement speedEl))
+                speed = speedEl.GetSingle();
+
+            // Per-frame TPAG rectangles — extract ALL frames before applying ANY.
+            var treeFrames = meta.GetProperty("frames");
+            int frameCount = treeFrames.GetArrayLength();
+            var stagedRects = new ushort[frameCount, 10];
+            for (int i = 0; i < frameCount; i++)
             {
-                float treeSpeed = speedEl.GetSingle();
-                if (treeSpeed != sprite.GMS2PlaybackSpeed)
-                {
-                    differences.Add("speed");
-                    sprite.GMS2PlaybackSpeed = treeSpeed;
-                }
+                JsonElement fr = treeFrames[i];
+                stagedRects[i, 0] = fr.GetProperty("sourceX").GetUInt16();
+                stagedRects[i, 1] = fr.GetProperty("sourceY").GetUInt16();
+                stagedRects[i, 2] = fr.GetProperty("sourceW").GetUInt16();
+                stagedRects[i, 3] = fr.GetProperty("sourceH").GetUInt16();
+                stagedRects[i, 4] = fr.GetProperty("targetX").GetUInt16();
+                stagedRects[i, 5] = fr.GetProperty("targetY").GetUInt16();
+                stagedRects[i, 6] = fr.GetProperty("targetW").GetUInt16();
+                stagedRects[i, 7] = fr.GetProperty("targetH").GetUInt16();
+                stagedRects[i, 8] = fr.GetProperty("boundingW").GetUInt16();
+                stagedRects[i, 9] = fr.GetProperty("boundingH").GetUInt16();
             }
+            // ============ end of throwing surface ============
 
             // --- structural: sprite type + frame count cannot change in Phase 1 ---
             if (meta.TryGetProperty("type", out JsonElement typeEl))
@@ -1163,47 +1128,11 @@ namespace vstool
                     unsupported.Add($"type ({sprite.SSpriteType} -> {treeType}: sprite-type conversion unsupported in Phase 1)");
             }
 
-            var treeFrames = meta.GetProperty("frames");
-            if (treeFrames.GetArrayLength() != sprite.Textures.Count)
+            bool frameCountMismatch = frameCount != sprite.Textures.Count;
+            if (frameCountMismatch)
             {
-                unsupported.Add($"frameCount ({sprite.Textures.Count} -> {treeFrames.GetArrayLength()}: " +
+                unsupported.Add($"frameCount ({sprite.Textures.Count} -> {frameCount}: " +
                     "adding/removing frames requires texture repacking — out of scope)");
-            }
-            else
-            {
-                // --- per-frame TPAG rectangles ---
-                for (int i = 0; i < treeFrames.GetArrayLength(); i++)
-                {
-                    JsonElement fr = treeFrames[i];
-                    UndertaleTexturePageItem tpag = sprite.Textures[i].Texture;
-                    if (tpag == null)
-                    {
-                        section.Errors.Add($"sprite {name}: frame {i} has no TPAG entry in donor — cannot diff rects");
-                        continue;
-                    }
-                    bool frameDiff = false;
-                    void RectField(string key, Func<ushort> donorGet, Action<ushort> apply)
-                    {
-                        ushort tree = fr.GetProperty(key).GetUInt16();
-                        if (tree != donorGet())
-                        {
-                            frameDiff = true;
-                            apply(tree);
-                        }
-                    }
-                    RectField("sourceX", () => tpag.SourceX, v => tpag.SourceX = v);
-                    RectField("sourceY", () => tpag.SourceY, v => tpag.SourceY = v);
-                    RectField("sourceW", () => tpag.SourceWidth, v => tpag.SourceWidth = v);
-                    RectField("sourceH", () => tpag.SourceHeight, v => tpag.SourceHeight = v);
-                    RectField("targetX", () => tpag.TargetX, v => tpag.TargetX = v);
-                    RectField("targetY", () => tpag.TargetY, v => tpag.TargetY = v);
-                    RectField("targetW", () => tpag.TargetWidth, v => tpag.TargetWidth = v);
-                    RectField("targetH", () => tpag.TargetHeight, v => tpag.TargetHeight = v);
-                    RectField("boundingW", () => tpag.BoundingWidth, v => tpag.BoundingWidth = v);
-                    RectField("boundingH", () => tpag.BoundingHeight, v => tpag.BoundingHeight = v);
-                    if (frameDiff)
-                        differences.Add($"frame{i}-rects");
-                }
             }
 
             // --- textureGroup membership: provenance check only ---
@@ -1221,6 +1150,93 @@ namespace vstool
                 string pngPath = Path.Combine(_tree, "sprites", name, file);
                 if (!File.Exists(pngPath))
                     section.Errors.Add($"sprite {name}: frame file {file} missing in tree (pixel content is donor-carried regardless — integrity warning)");
+            }
+
+            // ============ PHASE 2 — pure application, exception-free ============
+            bool DiffU32(string key, uint donor, uint tree, Action<uint> apply)
+            {
+                if (tree == donor) return false;
+                differences.Add(key);
+                apply(tree);
+                return true;
+            }
+            bool DiffI32(string key, int donor, int tree, Action<int> apply)
+            {
+                if (tree == donor) return false;
+                differences.Add(key);
+                apply(tree);
+                return true;
+            }
+            bool DiffBool(string key, bool donor, bool tree, Action<bool> apply)
+            {
+                if (tree == donor) return false;
+                differences.Add(key);
+                apply(tree);
+                return true;
+            }
+
+            DiffU32("width", sprite.Width, width, v => sprite.Width = v);
+            DiffU32("height", sprite.Height, height, v => sprite.Height = v);
+            DiffI32("marginLeft", sprite.MarginLeft, marginLeft, v => sprite.MarginLeft = v);
+            DiffI32("marginRight", sprite.MarginRight, marginRight, v => sprite.MarginRight = v);
+            DiffI32("marginTop", sprite.MarginTop, marginTop, v => sprite.MarginTop = v);
+            DiffI32("marginBottom", sprite.MarginBottom, marginBottom, v => sprite.MarginBottom = v);
+            DiffBool("transparent", sprite.Transparent, transparent, v => sprite.Transparent = v);
+            DiffBool("smooth", sprite.Smooth, smooth, v => sprite.Smooth = v);
+            DiffBool("preload", sprite.Preload, preload, v => sprite.Preload = v);
+            DiffU32("bboxMode", sprite.BBoxMode, bboxMode, v => sprite.BBoxMode = v);
+            DiffI32("originX", sprite.OriginX, originX, v => sprite.OriginX = v);
+            DiffI32("originY", sprite.OriginY, originY, v => sprite.OriginY = v);
+
+            if (sepMasks.HasValue && sepMasks.Value != sprite.SepMasks)
+            {
+                differences.Add("separateMasks");
+                sprite.SepMasks = sepMasks.Value;
+            }
+            if (playbackSpeedType.HasValue && playbackSpeedType.Value != sprite.GMS2PlaybackSpeedType)
+            {
+                differences.Add("playbackSpeedType");
+                sprite.GMS2PlaybackSpeedType = playbackSpeedType.Value;
+            }
+            if (speed.HasValue && speed.Value != sprite.GMS2PlaybackSpeed)
+            {
+                differences.Add("speed");
+                sprite.GMS2PlaybackSpeed = speed.Value;
+            }
+
+            if (!frameCountMismatch)
+            {
+                for (int i = 0; i < frameCount; i++)
+                {
+                    UndertaleTexturePageItem tpag = sprite.Textures[i].Texture;
+                    if (tpag == null)
+                    {
+                        section.Errors.Add($"sprite {name}: frame {i} has no TPAG entry in donor — cannot diff rects");
+                        continue;
+                    }
+                    bool frameDiff = false;
+                    void RectField(int slot, string key, Func<ushort> donorGet, Action<ushort> apply)
+                    {
+                        ushort tree = stagedRects[i, slot];
+                        if (tree != donorGet())
+                        {
+                            frameDiff = true;
+                            apply(tree);
+                        }
+                    }
+                    RectField(0, "sourceX", () => tpag.SourceX, v => tpag.SourceX = v);
+                    RectField(1, "sourceY", () => tpag.SourceY, v => tpag.SourceY = v);
+                    RectField(2, "sourceW", () => tpag.SourceWidth, v => tpag.SourceWidth = v);
+                    RectField(3, "sourceH", () => tpag.SourceHeight, v => tpag.SourceHeight = v);
+                    RectField(4, "targetX", () => tpag.TargetX, v => tpag.TargetX = v);
+                    RectField(5, "targetY", () => tpag.TargetY, v => tpag.TargetY = v);
+                    RectField(6, "targetW", () => tpag.TargetWidth, v => tpag.TargetWidth = v);
+                    RectField(7, "targetH", () => tpag.TargetHeight, v => tpag.TargetHeight = v);
+                    RectField(8, "boundingW", () => tpag.BoundingWidth, v => tpag.BoundingWidth = v);
+                    RectField(9, "boundingH", () => tpag.BoundingHeight, v => tpag.BoundingHeight = v);
+                    if (frameDiff)
+                        differences.Add($"frame{i}-rects");
+                }
             }
 
             // --- verdict for this sprite ---
@@ -1293,55 +1309,94 @@ namespace vstool
             return section;
         }
 
+        // Two-phase sound replacement (review finding: no half-applied mutation).
+        // Phase 1: every extraction, parse, file read and donor-blob lookup
+        // happens BEFORE the first donor mutation — a malformed meta entry or a
+        // missing tree audio file rejects the asset loudly and leaves the donor
+        // sound untouched. Phase 2 applies staged values.
         private void DiffOneSound(string name, UndertaleSound sound, JsonElement meta, AssetDiffSection section)
         {
             var differences = new List<string>();
             var unsupported = new List<string>();
 
-            // --- scalars ---
+            // ============ PHASE 1 — extraction/validation only ============
             float treeVolume = meta.GetProperty("volume").GetSingle();
+            float treePitch = meta.GetProperty("pitch").GetSingle();
+            bool treePreload = meta.GetProperty("preload").GetBoolean();
+            // effects is serialized as a stringified uint in the extraction ("0")
+            string effectsStr = meta.GetProperty("effects").ValueKind == JsonValueKind.String
+                ? meta.GetProperty("effects").GetString() ?? "0"
+                : meta.GetProperty("effects").GetRawText();
+            if (!uint.TryParse(effectsStr, out uint treeEffects))
+                throw new InvalidDataException($"sound {name}: effects '{effectsStr}' is not a valid uint — asset rejected, donor sound untouched");
+            int treeFlags = meta.GetProperty("flags_raw").GetInt32();
+            int treeGroupId = meta.GetProperty("group_id").GetInt32();
+            int treeAudioId = meta.GetProperty("audio_id").GetInt32();
+
+            string? treeType = meta.TryGetProperty("type", out JsonElement typeEl) && typeEl.ValueKind == JsonValueKind.String
+                ? typeEl.GetString() : null;
+            string? treeFile = meta.TryGetProperty("file", out JsonElement fileEl) && fileEl.ValueKind == JsonValueKind.String
+                ? fileEl.GetString() : null;
+
+            // Blob read + donor-blob lookup happen in phase 1 too: both can throw
+            // or fail, and must not leave scalars half-applied when they do.
+            byte[]? treeBytes = null;
+            byte[]? donorBytes = null;
+            string? soundFile = ResolveTreeSoundFile(name, meta);
+            bool fileMissing = soundFile == null;
+            if (!fileMissing)
+            {
+                treeBytes = File.ReadAllBytes(soundFile!);
+                donorBytes = GetDonorSoundBlob(sound);
+            }
+            // ============ end of throwing surface ============
+
+            // --- group/id consistency: structural, not replaceable ---
+            if (treeGroupId != sound.GroupID || treeAudioId != sound.AudioID)
+                unsupported.Add($"group/audio id (donor {sound.GroupID}/{sound.AudioID} vs tree {treeGroupId}/{treeAudioId}: " +
+                    "moving sounds between groups or renumbering is structural — unsupported in Phase 1)");
+
+            if (fileMissing)
+            {
+                section.Errors.Add($"sound {name}: audio file missing in tree/sounds/ (.wav/.ogg) — donor blob kept");
+            }
+            else if (donorBytes == null)
+            {
+                section.Errors.Add($"sound {name}: donor blob unavailable (group {sound.GroupID}, audio id {sound.AudioID}) — cannot diff");
+            }
+
+            // ============ PHASE 2 — pure application ============
             if (treeVolume != sound.Volume)
             {
                 differences.Add("volume");
                 sound.Volume = treeVolume;
             }
-            float treePitch = meta.GetProperty("pitch").GetSingle();
             if (treePitch != sound.Pitch)
             {
                 differences.Add("pitch");
                 sound.Pitch = treePitch;
             }
-            bool treePreload = meta.GetProperty("preload").GetBoolean();
             if (treePreload != sound.Preload)
             {
                 differences.Add("preload");
                 sound.Preload = treePreload;
             }
-            // effects is serialized as a stringified uint in the extraction ("0")
-            string effectsStr = meta.GetProperty("effects").ValueKind == JsonValueKind.String
-                ? meta.GetProperty("effects").GetString() ?? "0"
-                : meta.GetProperty("effects").GetRawText();
-            if (uint.TryParse(effectsStr, out uint treeEffects) && treeEffects != sound.Effects)
+            if (treeEffects != sound.Effects)
             {
                 differences.Add("effects");
                 sound.Effects = treeEffects;
             }
-            int treeFlags = meta.GetProperty("flags_raw").GetInt32();
             if ((int)sound.Flags != treeFlags)
             {
                 differences.Add("flags");
                 sound.Flags = (UndertaleSound.AudioEntryFlags)treeFlags;
             }
-            string? treeType = meta.TryGetProperty("type", out JsonElement typeEl) && typeEl.ValueKind == JsonValueKind.String
-                ? typeEl.GetString() : null;
             string? donorType = sound.Type?.Content;
             if (!string.Equals(treeType, donorType, StringComparison.Ordinal))
             {
                 differences.Add("type");
                 sound.Type = treeType == null ? null : MakeString(treeType);
             }
-            string? treeFile = meta.TryGetProperty("file", out JsonElement fileEl) && fileEl.ValueKind == JsonValueKind.String
-                ? fileEl.GetString() : null;
             string? donorFile = sound.File?.Content;
             if (!string.Equals(treeFile, donorFile, StringComparison.Ordinal))
             {
@@ -1349,41 +1404,20 @@ namespace vstool
                 sound.File = treeFile == null ? null : MakeString(treeFile);
             }
 
-            // --- group/id consistency: structural, not replaceable ---
-            int treeGroupId = meta.GetProperty("group_id").GetInt32();
-            int treeAudioId = meta.GetProperty("audio_id").GetInt32();
-            if (treeGroupId != sound.GroupID || treeAudioId != sound.AudioID)
-                unsupported.Add($"group/audio id (donor {sound.GroupID}/{sound.AudioID} vs tree {treeGroupId}/{treeAudioId}: " +
-                    "moving sounds between groups or renumbering is structural — unsupported in Phase 1)");
-
             // --- blob byte diff (hashing) ---
-            string? soundFile = ResolveTreeSoundFile(name, meta);
-            if (soundFile == null)
+            if (treeBytes != null && donorBytes != null && !treeBytes.AsSpan().SequenceEqual(donorBytes))
             {
-                section.Errors.Add($"sound {name}: audio file missing in tree/sounds/ (.wav/.ogg) — donor blob kept");
-            }
-            else
-            {
-                byte[] treeBytes = File.ReadAllBytes(soundFile);
-                byte[]? donorBytes = GetDonorSoundBlob(sound);
-                if (donorBytes == null)
+                differences.Add($"blob sha256 {RebuildCommand.Sha256Hex(donorBytes)[..12]}.. -> {RebuildCommand.Sha256Hex(treeBytes)[..12]}..");
+                if (sound.GroupID == 0)
                 {
-                    section.Errors.Add($"sound {name}: donor blob unavailable (group {sound.GroupID}, audio id {sound.AudioID}) — cannot diff");
-                }
-                else if (!treeBytes.AsSpan().SequenceEqual(donorBytes))
-                {
-                    differences.Add($"blob sha256 {RebuildCommand.Sha256Hex(donorBytes)[..12]}.. -> {RebuildCommand.Sha256Hex(treeBytes)[..12]}..");
-                    if (sound.GroupID == 0)
-                    {
-                        if (sound.AudioFile != null)
-                            sound.AudioFile.Data = treeBytes;
-                        else
-                            section.Errors.Add($"sound {name}: embedded group but no AudioFile object — blob replacement failed");
-                    }
+                    if (sound.AudioFile != null)
+                        sound.AudioFile.Data = treeBytes;
                     else
-                    {
-                        section.BlobReplacements.Add((sound.GroupID, sound.AudioID, treeBytes));
-                    }
+                        section.Errors.Add($"sound {name}: embedded group but no AudioFile object — blob replacement failed");
+                }
+                else
+                {
+                    section.BlobReplacements.Add((sound.GroupID, sound.AudioID, treeBytes));
                 }
             }
 
@@ -1589,85 +1623,219 @@ namespace vstool
             return null;
         }
 
-        private void ApplyRoomJson(UndertaleRoom room, JsonElement rj)
+        // Two-phase replacement (review finding: no half-applied mutation).
+        // Phase 1 — StageRoomJson: parse/validate EVERYTHING into staged values
+        // and fully-built NEW layer objects WITHOUT touching the donor room. Any
+        // schema/type error throws here, leaving the donor asset untouched.
+        // Phase 2 — ApplyRoomStaged: pure assignments of pre-validated values;
+        // exception-free by construction (all parsing, enum conversion and
+        // reference resolution already happened in phase 1).
+        private sealed class StagedRoom
         {
-            // --- scalars ---
-            room.Width = rj.GetProperty("width").GetUInt32();
-            room.Height = rj.GetProperty("height").GetUInt32();
-            room.Speed = rj.GetProperty("speed").GetUInt32();
-            room.Persistent = rj.GetProperty("persistent").GetBoolean();
-            room.BackgroundColor = rj.GetProperty("backgroundColor").GetUInt32();
-            room.DrawBackgroundColor = rj.GetProperty("drawBackgroundColor").GetBoolean();
-            room.GridWidth = rj.GetProperty("gridWidth").GetDouble();
-            room.GridHeight = rj.GetProperty("gridHeight").GetDouble();
+            public uint Width, Height, Speed, BackgroundColor;
+            public bool Persistent, DrawBackgroundColor;
+            public double GridWidth, GridHeight;
+            public UndertaleCode? CreationCodeId;
+            public UndertaleString? Caption;
+            public UndertaleRoom.RoomEntryFlags Flags;
+            public bool HasFlags;
+            public required List<StagedView> Views;
+            public required List<UndertaleRoom.Layer> Layers;
+        }
 
-            room.CreationCodeId = ResolveCode(rj, "creationCode");
-            // caption: the extractor omits null keys, so an absent key means a
-            // null caption — assign unconditionally or a donor caption would
-            // survive a tree that says there is none.
-            if (rj.TryGetProperty("caption", out JsonElement capEl) && capEl.ValueKind == JsonValueKind.String)
-                room.Caption = MakeString(capEl.GetString()!);
-            else
-                room.Caption = null;
-            if (rj.TryGetProperty("flags", out JsonElement flagsEl) && flagsEl.ValueKind == JsonValueKind.String)
-                room.Flags = Enum.Parse<UndertaleRoom.RoomEntryFlags>(flagsEl.GetString()!);
+        private struct StagedView
+        {
+            public bool Enabled;
+            public int ViewX, ViewY, ViewWidth, ViewHeight;
+            public int PortX, PortY, PortWidth, PortHeight;
+            public uint BorderX, BorderY;
+            public int SpeedX, SpeedY;
+            public UndertaleGameObject? ObjectId;
+        }
 
-            // --- views: fixed-size array (8 in GMS2), mutate in place ---
-            var viewsJson = rj.GetProperty("views");
-            int viewCount = Math.Min(viewsJson.GetArrayLength(), room.Views.Count);
-            for (int i = 0; i < viewCount; i++)
+        private StagedRoom StageRoomJson(UndertaleRoom room, JsonElement rj)
+        {
+            // Snapshot donor background-layer offsets BEFORE any mutation: the
+            // tree json carries the same offsets in two places (layer-level
+            // xoffset/yoffset — the real writable GM layer property — and the
+            // background dict's xoffset/yoffset, which the extractor emits as
+            // DERIVED mirrors: LayerBackgroundData.XOffset/YOffset are read-only
+            // computed properties = ParentLayer.XOffset + sprite-frame target
+            // minus origin wrapper, never serialized — verified in UTMT's
+            // decompiled Serialize/Unserialize). Whichever key differs from the
+            // donor value is the user's edit; if both differ inconsistently the
+            // intent is ambiguous and the room is rejected.
+            var donorBgOffsets = new Dictionary<uint, (float x, float y)>();
+            foreach (UndertaleRoom.Layer donorLayer in room.Layers)
             {
-                JsonElement vj = viewsJson[i];
-                UndertaleRoom.View view = room.Views[i];
-                view.Enabled = vj.GetProperty("enabled").GetBoolean();
-                view.ViewX = vj.GetProperty("viewX").GetInt32();
-                view.ViewY = vj.GetProperty("viewY").GetInt32();
-                view.ViewWidth = vj.GetProperty("viewWidth").GetInt32();
-                view.ViewHeight = vj.GetProperty("viewHeight").GetInt32();
-                view.PortX = vj.GetProperty("portX").GetInt32();
-                view.PortY = vj.GetProperty("portY").GetInt32();
-                view.PortWidth = vj.GetProperty("portWidth").GetInt32();
-                view.PortHeight = vj.GetProperty("portHeight").GetInt32();
-                view.BorderX = vj.GetProperty("borderX").GetUInt32();
-                view.BorderY = vj.GetProperty("borderY").GetUInt32();
-                view.SpeedX = vj.GetProperty("speedX").GetInt32();
-                view.SpeedY = vj.GetProperty("speedY").GetInt32();
-                view.ObjectId = null;
-                if (vj.TryGetProperty("objectFollowing", out JsonElement ofEl) && ofEl.ValueKind == JsonValueKind.String)
-                    view.ObjectId = _objectByName[ofEl.GetString()!];
+                if (donorLayer.LayerType == UndertaleRoom.LayerType.Background)
+                    donorBgOffsets[donorLayer.LayerId] = (donorLayer.XOffset, donorLayer.YOffset);
             }
+
+            var staged = new StagedRoom
+            {
+                Width = rj.GetProperty("width").GetUInt32(),
+                Height = rj.GetProperty("height").GetUInt32(),
+                Speed = rj.GetProperty("speed").GetUInt32(),
+                Persistent = rj.GetProperty("persistent").GetBoolean(),
+                BackgroundColor = rj.GetProperty("backgroundColor").GetUInt32(),
+                DrawBackgroundColor = rj.GetProperty("drawBackgroundColor").GetBoolean(),
+                GridWidth = rj.GetProperty("gridWidth").GetDouble(),
+                GridHeight = rj.GetProperty("gridHeight").GetDouble(),
+                CreationCodeId = ResolveCode(rj, "creationCode"),
+                Views = new List<StagedView>(),
+                Layers = new List<UndertaleRoom.Layer>(),
+            };
+            staged.Caption = rj.TryGetProperty("caption", out JsonElement capEl) && capEl.ValueKind == JsonValueKind.String
+                ? MakeString(capEl.GetString()!) : null;
+            if (rj.TryGetProperty("flags", out JsonElement flagsEl) && flagsEl.ValueKind == JsonValueKind.String)
+            {
+                staged.Flags = Enum.Parse<UndertaleRoom.RoomEntryFlags>(flagsEl.GetString()!);
+                staged.HasFlags = true;
+            }
+
+            // --- views: fixed-size array; count check is STAGED, not post-mutation ---
+            var viewsJson = rj.GetProperty("views");
             if (viewsJson.GetArrayLength() != room.Views.Count)
                 throw new InvalidDataException($"views count {viewsJson.GetArrayLength()} != donor {room.Views.Count} — " +
                     "the GMS2 view array is fixed-size; resizing is structural and unsupported");
+            foreach (JsonElement vj in viewsJson.EnumerateArray())
+            {
+                var sv = new StagedView
+                {
+                    Enabled = vj.GetProperty("enabled").GetBoolean(),
+                    ViewX = vj.GetProperty("viewX").GetInt32(),
+                    ViewY = vj.GetProperty("viewY").GetInt32(),
+                    ViewWidth = vj.GetProperty("viewWidth").GetInt32(),
+                    ViewHeight = vj.GetProperty("viewHeight").GetInt32(),
+                    PortX = vj.GetProperty("portX").GetInt32(),
+                    PortY = vj.GetProperty("portY").GetInt32(),
+                    PortWidth = vj.GetProperty("portWidth").GetInt32(),
+                    PortHeight = vj.GetProperty("portHeight").GetInt32(),
+                    BorderX = vj.GetProperty("borderX").GetUInt32(),
+                    BorderY = vj.GetProperty("borderY").GetUInt32(),
+                    SpeedX = vj.GetProperty("speedX").GetInt32(),
+                    SpeedY = vj.GetProperty("speedY").GetInt32(),
+                };
+                if (vj.TryGetProperty("objectFollowing", out JsonElement ofEl) && ofEl.ValueKind == JsonValueKind.String)
+                    sv.ObjectId = _objectByName[ofEl.GetString()!];
+                staged.Views.Add(sv);
+            }
 
-            // --- layers: full replacement ---
-            room.Layers.Clear();
+            // --- layers: fully built as NEW objects; nothing mutates the room ---
             foreach (JsonElement lj in rj.GetProperty("layers").EnumerateArray())
             {
-                var layer = new UndertaleRoom.Layer
-                {
-                    LayerName = MakeString(lj.GetProperty("name").GetString() ?? ""),
-                    LayerId = lj.GetProperty("id").GetUInt32(),
-                    LayerType = Enum.Parse<UndertaleRoom.LayerType>(lj.GetProperty("type").GetString()!),
-                    LayerDepth = lj.GetProperty("depth").GetInt32(),
-                    XOffset = lj.GetProperty("xoffset").GetSingle(),
-                    YOffset = lj.GetProperty("yoffset").GetSingle(),
-                    HSpeed = lj.GetProperty("hspeed").GetSingle(),
-                    VSpeed = lj.GetProperty("vspeed").GetSingle(),
-                    IsVisible = lj.GetProperty("visible").GetBoolean(),
-                };
-                layer.Data = layer.LayerType switch
+                var layerType = Enum.Parse<UndertaleRoom.LayerType>(lj.GetProperty("type").GetString()!);
+                float xoff = lj.GetProperty("xoffset").GetSingle();
+                float yoff = lj.GetProperty("yoffset").GetSingle();
+                uint layerId = lj.GetProperty("id").GetUInt32();
+
+                UndertaleRoom.Layer.LayerData layerData = layerType switch
                 {
                     UndertaleRoom.LayerType.Instances => BuildInstancesData(lj),
                     UndertaleRoom.LayerType.Tiles => BuildTilesData(lj),
                     UndertaleRoom.LayerType.Background => BuildBackgroundData(lj),
-                    _ => throw new InvalidDataException($"unsupported layer type {layer.LayerType}"),
+                    _ => throw new InvalidDataException($"unsupported layer type {layerType}"),
                 };
-                room.Layers.Add(layer);
+
+                // Background-layer offset resolution (see the derivation note above):
+                if (layerType == UndertaleRoom.LayerType.Background &&
+                    lj.TryGetProperty("background", out JsonElement bgEl))
+                {
+                    bool hasBgX = bgEl.TryGetProperty("xoffset", out JsonElement bxEl);
+                    bool hasBgY = bgEl.TryGetProperty("yoffset", out JsonElement byEl);
+                    float bgX = hasBgX ? bxEl.GetSingle() : xoff;
+                    float bgY = hasBgY ? byEl.GetSingle() : yoff;
+                    bool spritePresent = bgEl.TryGetProperty("sprite", out JsonElement spEl) && spEl.ValueKind == JsonValueKind.String;
+                    (float donorX, float donorY) = donorBgOffsets.TryGetValue(layerId, out var dv) ? dv : (xoff, yoff);
+
+                    bool lxEdited = xoff != donorX, lyEdited = yoff != donorY;
+                    bool bxEdited = bgX != donorX, byEdited = bgY != donorY;
+                    if ((lxEdited && bxEdited && xoff != bgX) || (lyEdited && byEdited && yoff != bgY))
+                        throw new InvalidDataException($"layer {lj.GetProperty("name").GetString()}: layer-level and background-level " +
+                            "offsets edited inconsistently — they are one logical field (the bg values are derived mirrors); " +
+                            "edit consistently or edit only one");
+                    if (bxEdited) xoff = bgX;
+                    if (byEdited) yoff = bgY;
+                    if (spritePresent && (bxEdited || byEdited) && !lxEdited && !lyEdited)
+                        throw new InvalidDataException($"layer {lj.GetProperty("name").GetString()}: background-dict offsets are derived " +
+                            "and not independently representable when the layer has a sprite — edit the layer-level xoffset/yoffset instead");
+                }
+
+                var layer = new UndertaleRoom.Layer
+                {
+                    LayerName = MakeString(lj.GetProperty("name").GetString() ?? ""),
+                    LayerId = layerId,
+                    LayerType = layerType,
+                    LayerDepth = lj.GetProperty("depth").GetInt32(),
+                    XOffset = xoff,
+                    YOffset = yoff,
+                    HSpeed = lj.GetProperty("hspeed").GetSingle(),
+                    VSpeed = lj.GetProperty("vspeed").GetSingle(),
+                    IsVisible = lj.GetProperty("visible").GetBoolean(),
+                    Data = layerData,
+                };
+                staged.Layers.Add(layer);
+            }
+            return staged;
+        }
+
+        private void ApplyRoomJson(UndertaleRoom room, JsonElement rj)
+        {
+            StagedRoom staged = StageRoomJson(room, rj);
+
+            // Phase 2 — exception-free by construction: every value is already
+            // parsed, validated, enum-converted and reference-resolved.
+            room.Width = staged.Width;
+            room.Height = staged.Height;
+            room.Speed = staged.Speed;
+            room.Persistent = staged.Persistent;
+            room.BackgroundColor = staged.BackgroundColor;
+            room.DrawBackgroundColor = staged.DrawBackgroundColor;
+            room.GridWidth = staged.GridWidth;
+            room.GridHeight = staged.GridHeight;
+            room.CreationCodeId = staged.CreationCodeId;
+            room.Caption = staged.Caption;
+            if (staged.HasFlags)
+                room.Flags = staged.Flags;
+
+            for (int i = 0; i < staged.Views.Count; i++)
+            {
+                StagedView sv = staged.Views[i];
+                UndertaleRoom.View view = room.Views[i];
+                view.Enabled = sv.Enabled;
+                view.ViewX = sv.ViewX;
+                view.ViewY = sv.ViewY;
+                view.ViewWidth = sv.ViewWidth;
+                view.ViewHeight = sv.ViewHeight;
+                view.PortX = sv.PortX;
+                view.PortY = sv.PortY;
+                view.PortWidth = sv.PortWidth;
+                view.PortHeight = sv.PortHeight;
+                view.BorderX = sv.BorderX;
+                view.BorderY = sv.BorderY;
+                view.SpeedX = sv.SpeedX;
+                view.SpeedY = sv.SpeedY;
+                view.ObjectId = sv.ObjectId;
             }
 
-            // --- legacy GameObjects mirror: UTMT mirrors layer instances into
-            // room.GameObjects on load; keep the mirror consistent. ---
+            room.Layers.Clear();
+            foreach (UndertaleRoom.Layer layer in staged.Layers)
+                room.Layers.Add(layer);
+
+            // Wire the parent chain exactly as the load path does (via SetupRoom,
+            // which we deliberately do NOT call wholesale — it would recompute
+            // grid dimensions from tile geometry and clobber the tree json's
+            // explicit gridWidth/gridHeight). Assigning ParentRoom cascades
+            // through Layer.UpdateParentRoom() into BackgroundData.ParentLayer,
+            // which is what makes the derived read-only XOffset/YOffset mirror
+            // the written layer offsets (they are never serialized themselves —
+            // the mirror values only exist in-memory and in canonical emission).
+            foreach (UndertaleRoom.Layer layer in room.Layers)
+                layer.ParentRoom = room;
+
+            // Legacy GameObjects mirror: UTMT mirrors layer instances into
+            // room.GameObjects on load; keep the mirror consistent.
             room.GameObjects.Clear();
             foreach (UndertaleRoom.Layer layer in room.Layers)
             {
@@ -1815,13 +1983,30 @@ namespace vstool
                 else if (layer.LayerType == UndertaleRoom.LayerType.Background && layer.BackgroundData != null)
                 {
                     var bd = layer.BackgroundData;
+                    // The background-dict xoffset/yoffset in the tree json are
+                    // DERIVED mirrors (LayerBackgroundData.XOffset/YOffset are
+                    // read-only computed properties = ParentLayer offset +
+                    // sprite-frame target minus origin wrapper — NEVER serialized
+                    // to the data.win). Emit them as the wiring-independent
+                    // logical value: identical to the derived property wherever
+                    // the parent chain is wired, but correct even when it is not
+                    // (the round-trip verifier re-reads a fresh file in a code
+                    // path that does not wire the chain, so reading the derived
+                    // property here would emit 0 for edited offsets and falsely
+                    // report a representability loss).
+                    float mirrorX = layer.XOffset + (float)(bd.Sprite != null
+                        ? (bd.Sprite.Textures.FirstOrDefault()?.Texture?.TargetX).GetValueOrDefault() - bd.Sprite.OriginXWrapper
+                        : 0);
+                    float mirrorY = layer.YOffset + (float)(bd.Sprite != null
+                        ? (bd.Sprite.Textures.FirstOrDefault()?.Texture?.TargetY).GetValueOrDefault() - bd.Sprite.OriginYWrapper
+                        : 0);
                     ld["background"] = new
                     {
                         sprite = bd.Sprite?.Name?.Content,
                         visible = bd.Visible,
                         foreground = bd.Foreground,
-                        xoffset = bd.XOffset,
-                        yoffset = bd.YOffset,
+                        xoffset = mirrorX,
+                        yoffset = mirrorY,
                         tiledHorizontally = bd.TiledHorizontally,
                         tiledVertically = bd.TiledVertically,
                         stretch = bd.Stretch,
