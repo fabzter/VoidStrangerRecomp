@@ -98,10 +98,36 @@ stage_log "differential gate — artifacts: $OUT"
 [ -d "$TREE" ] || fail_hard "tree dir missing: $TREE"
 [ -f "$DONOR" ] || fail_hard "donor missing: $DONOR"
 [ -f "$SUITE" ] || fail_hard "playback suite missing: $SUITE"
+# vstool freshness: build when the binary is missing OR any project source is
+# newer than the binary — otherwise iterating on the builder itself leaves the
+# gate testing yesterday's vstool (the stale-builder trap). The build is
+# CONDITIONAL, never unconditional: this host probabilistically SIGKILLs
+# memory-heavy MSBuild processes in windows (documented host pathology), so an
+# unconditional build would randomly kill gates whose binary is already fine.
+# obj/bin are excluded from the source scan — MSBuild writes generated files
+# there during the build itself, which would make every build look stale.
+# The build retries through kill windows before declaring failure.
+NEEDS_BUILD=0
 if [ ! -x "$VSTOOL" ]; then
-    stage_log "vstool binary missing — building (dotnet build --no-restore)"
-    (cd "$REPO/tools/vstool" && dotnet build --no-restore -v q > "$OUT/vstool-build.log" 2>&1) \
-        || fail_hard "vstool build failed (see $OUT/vstool-build.log)"
+    NEEDS_BUILD=1
+    stage_log "vstool binary missing — building"
+elif [ -n "$(find "$REPO/tools/vstool" -path '*/obj' -prune -o -path '*/bin' -prune -o -type f \( -name '*.cs' -o -name '*.csproj' \) -newer "$VSTOOL" -print -quit 2>/dev/null)" ]; then
+    NEEDS_BUILD=1
+    stage_log "vstool sources newer than binary — rebuilding (stale-builder guard)"
+fi
+if [ "$NEEDS_BUILD" = 1 ]; then
+    BUILD_OK=0
+    for attempt in 1 2 3; do
+        if (cd "$REPO/tools/vstool" && dotnet build --no-restore -v q > "$OUT/vstool-build.log" 2>&1); then
+            BUILD_OK=1
+            break
+        fi
+        stage_log "  vstool build attempt $attempt failed (host SIGKILL pathology — see $OUT/vstool-build.log); retrying"
+        sleep 2
+    done
+    if [ "$BUILD_OK" != 1 ]; then
+        fail_hard "vstool build failed after 3 attempts (see $OUT/vstool-build.log)"
+    fi
 fi
 [ -x "$VSTOOL" ] || fail_hard "vstool binary missing after build attempt: $VSTOOL"
 if [ "$SKIP_SMOKE" = 0 ] && [ ! -x "$GMRUNNER" ]; then
