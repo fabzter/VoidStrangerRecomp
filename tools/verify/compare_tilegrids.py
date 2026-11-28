@@ -65,9 +65,9 @@ def main():
         evidence.append("note: extra rooms in compiled (ignored): %s" % extra[:5])
 
     rooms_exact = 0
-    rooms_compared = 0
     layer_total = 0
     layer_exact = 0
+    rooms_compared = 0
     room_mismatches = []
     for name in sorted(og_rooms):
         if name not in cg_rooms:
@@ -87,6 +87,8 @@ def main():
                 why.append("name %s vs %s" % (la["name"], lb["name"]))
             if la.get("tileset") != lb.get("tileset"):
                 why.append("tileset %s vs %s" % (la.get("tileset"), lb.get("tileset")))
+            if la.get("depth") != lb.get("depth"):
+                why.append("depth %s vs %s" % (la.get("depth"), lb.get("depth")))
             if la["tilesWide"] != lb["tilesWide"] or la["tilesHigh"] != lb["tilesHigh"]:
                 why.append("dims %sx%s vs %sx%s" % (la["tilesWide"], la["tilesHigh"],
                                                     lb["tilesWide"], lb["tilesHigh"]))
@@ -102,6 +104,79 @@ def main():
             room_mismatches.append((name, room_bad[:2]))
         else:
             rooms_exact += 1
+
+    # ---- instance + background layers (room regeneration verification) ----
+    inst_layer_total = 0
+    inst_layer_exact = 0
+    inst_total = 0
+    inst_exact = 0
+    inst_mismatches = []
+    bg_layer_total = 0
+    bg_layer_exact = 0
+    bg_mismatches = []
+    have_sections = all("instanceLayers" in r for r in og["rooms"]) and \
+        all("instanceLayers" in r for r in cg["rooms"])
+    if have_sections:
+        for name in sorted(og_rooms):
+            if name not in cg_rooms:
+                continue
+            a_inst = og_rooms[name].get("instanceLayers", [])
+            b_inst = cg_rooms[name].get("instanceLayers", [])
+            if len(a_inst) != len(b_inst):
+                inst_mismatches.append((name, "instance layer count %d vs %d"
+                                        % (len(a_inst), len(b_inst))))
+            for la, lb in zip(a_inst, b_inst):
+                inst_layer_total += 1
+                why = []
+                if la["name"] != lb["name"]:
+                    why.append("name %s vs %s" % (la["name"], lb["name"]))
+                if la.get("depth") != lb.get("depth"):
+                    why.append("depth %s vs %s" % (la.get("depth"), lb.get("depth")))
+                ia, ib = la.get("instances", []), lb.get("instances", [])
+                if len(ia) != len(ib):
+                    why.append("instance count %d vs %d" % (len(ia), len(ib)))
+                else:
+                    for xa, xb in zip(ia, ib):
+                        inst_total += 1
+                        iwhy = []
+                        for k in ("instanceId", "objectName", "x", "y", "scaleX",
+                                  "scaleY", "rotation", "imageSpeed", "imageIndex",
+                                  "color", "hasCreationCode"):
+                            if xa.get(k) != xb.get(k):
+                                iwhy.append("%s %r vs %r" % (k, xa.get(k), xb.get(k)))
+                        if iwhy:
+                            why.append("inst %s: %s" % (xa.get("instanceId"), iwhy[:2]))
+                        else:
+                            inst_exact += 1
+                if why:
+                    inst_mismatches.append((name, la.get("name"), why[:2]))
+                else:
+                    inst_layer_exact += 1
+            a_bg = og_rooms[name].get("backgroundLayers", [])
+            b_bg = cg_rooms[name].get("backgroundLayers", [])
+            if len(a_bg) != len(b_bg):
+                bg_mismatches.append((name, "background layer count %d vs %d"
+                                      % (len(a_bg), len(b_bg))))
+            for la, lb in zip(a_bg, b_bg):
+                bg_layer_total += 1
+                why = []
+                for k in ("name", "depth", "visible", "foreground", "color",
+                          "tiledHorizontally", "tiledVertically", "stretch"):
+                    if la.get(k) != lb.get(k):
+                        why.append("%s %r vs %r" % (k, la.get(k), lb.get(k)))
+                if la.get("sprite") != lb.get("sprite"):
+                    why.append("sprite %r vs %r" % (la.get("sprite"), lb.get("sprite")))
+                if why:
+                    bg_mismatches.append((name, la.get("name"), why[:2]))
+                else:
+                    bg_layer_exact += 1
+    else:
+        evidence.append("note: instance/background sections absent in an export — skipped")
+
+    sections_exact = (inst_layer_exact == inst_layer_total and
+                      inst_exact == inst_total and
+                      bg_layer_exact == bg_layer_total and
+                      not inst_mismatches and not bg_mismatches)
 
     ts_failures = []
     if args.tilesets:
