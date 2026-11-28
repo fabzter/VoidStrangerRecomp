@@ -6,3 +6,7 @@ out/
 .worktrees/
 *.log
 .DS_Store
+
+# .NET build artifacts
+**/bin/
+**/obj/

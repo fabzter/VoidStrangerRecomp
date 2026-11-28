@@ -1,0 +1,42 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <AssemblyName>vstool</AssemblyName>
+    <RootNamespace>vstool</RootNamespace>
+    <!-- Long-running ref assemblies resolution should stay offline; all deps are local. -->
+    <RestoreSources></RestoreSources>
+  </PropertyGroup>
+
+  <!--
+    UndertaleModLib / Underanalyzer come from the local UTMT CLI install.
+    See tools/README.md — these are NOT redistributed; the tool expects the
+    UTMT CLI v0.9.2.0 macOS install at /Users/fabzter/tools/utmt-cli/.
+  -->
+  <ItemGroup>
+    <Reference Include="UndertaleModLib">
+      <HintPath>/Users/fabzter/tools/utmt-cli/UndertaleModLib.dll</HintPath>
+      <Private>true</Private>
+    </Reference>
+    <Reference Include="Underanalyzer">
+      <HintPath>/Users/fabzter/tools/utmt-cli/Underanalyzer.dll</HintPath>
+      <Private>true</Private>
+    </Reference>
+  </ItemGroup>
+
+  <!-- Runtime dependencies of UndertaleModLib (zip lib etc.), copied next to the output. -->
+  <ItemGroup>
+    <None Include="/Users/fabzter/tools/utmt-cli/ICSharpCode.SharpZipLib.dll">
+      <Link>ICSharpCode.SharpZipLib.dll</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+    <None Include="/Users/fabzter/tools/utmt-cli/Newtonsoft.Json.dll">
+      <Link>Newtonsoft.Json.dll</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+  </ItemGroup>
+
+</Project>
