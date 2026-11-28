@@ -330,6 +330,25 @@ def check_report_contract(outdir, failures, evidence):
                 failures.append(f"assetDiff.{section} missing from report")
     else:
         failures.append("report has no assetDiff section — hash-diff replacement not implemented")
+    # C2 surfaces: textdb section, csv provenance, unsupported-edit detection
+    if ad and "textdb" in ad:
+        evidence.append("assetDiff.textdb section present")
+    else:
+        failures.append("assetDiff.textdb missing from report — csv provenance surface absent")
+    csv_result = str((rep.get("audiogroupPatches") or {}).get("voidstranger_data.csv", ""))
+    if csv_result.startswith("tree-"):
+        evidence.append(f"csv provenance recorded: {csv_result[:60]}")
+    else:
+        failures.append(f"csv provenance missing/tree-unaware in audiogroupPatches (got {csv_result!r})")
+    if "unsupportedDiffs" in rep:
+        n_ud = len(rep.get("unsupportedDiffs") or [])
+        if n_ud == 0:
+            evidence.append("unsupportedDiffs empty on the unedited baseline — no false positives")
+        else:
+            failures.append(f"unsupportedDiffs non-empty on the UNEDITED baseline ({n_ud} entries, first: "
+                            f"{(rep.get('unsupportedDiffs') or ['?'])[0][:100]}) — false-positive or tree/baseline drift")
+    else:
+        failures.append("report has no unsupportedDiffs — unsupported-section edit detection absent")
     return rep
 
 
@@ -567,6 +586,26 @@ def main():
             probe_blob_group = groups[probe_sound]["group_id"]
             probe_blob_aid = groups[probe_sound]["audio_id"]
 
+        # probe 6: textdb csv edit (C2) — the csv is a WRITABLE surface: the
+        # rebuild must take voidstranger_data.csv from the TREE, not the donor.
+        csv_probe_line = b"#c2probe,csv edit lands in output\n"
+        csv_path = os.path.join(probe_tree, "textdb", "voidstranger_data.csv")
+        csv_raw = open(csv_path, "rb").read()
+        replace_write_bytes(csv_path, csv_raw + csv_probe_line)
+
+        # probe 7: unsupported-section edit (C2) — fonts are not consumed by
+        # the Phase-1 rebuild; the edit cannot land in the output. It must be
+        # reported loudly in unsupportedDiffs instead of evaporating silently.
+        font_probe_name = None
+        fonts_dir = os.path.join(probe_tree, "fonts")
+        for cand in sorted(os.listdir(fonts_dir)):
+            if cand.endswith(".png"):
+                font_probe_name = cand
+                break
+        if font_probe_name:
+            fp = os.path.join(fonts_dir, font_probe_name)
+            replace_write_bytes(fp, open(fp, "rb").read() + b"c2-unsupported-probe")
+
         print("phase 2: probe rebuild ...", flush=True)
         probe_out = os.path.join(workdir, "probe")
         proc = run_rebuild(probe_tree, args.donor, probe_out)
@@ -644,6 +683,23 @@ def main():
                 else:
                     failures.append(f"edit-probe blob: {dat_name} missing in output or donor dir")
 
+            # edit 6 landed: output csv is the TREE csv (C2 wiring), not the donor's
+            out_csv_path = os.path.join(probe_out, "voidstranger_data.csv")
+            if not os.path.exists(out_csv_path):
+                failures.append("edit-probe csv: voidstranger_data.csv missing beside the rebuilt data.win")
+            else:
+                out_csv = open(out_csv_path, "rb").read()
+                tree_csv = open(csv_path, "rb").read()
+                donor_csv = open(os.path.join(os.path.dirname(os.path.abspath(args.donor)), "voidstranger_data.csv"), "rb").read()
+                if out_csv == tree_csv and out_csv != donor_csv:
+                    evidence.append("edit-probe csv: output voidstranger_data.csv is byte-identical to the EDITED "
+                                    "tree csv and differs from the donor — the tree is the csv source of truth")
+                elif out_csv == donor_csv:
+                    failures.append("edit-probe csv: output csv byte-identical to the DONOR — tree csv edit did NOT land "
+                                    "(the dead-edit surface is back)")
+                else:
+                    failures.append("edit-probe csv: output csv matches neither tree nor donor — corruption class")
+
             # non-edited neighbors stay donor-perfect: verify one untouched
             # sprite + room fields are unchanged
             width0, _ = room_item_width(probe_bytes, pmap["ROOM"][0], rc, "rm_00")
@@ -676,6 +732,20 @@ def main():
                     evidence.append(f"probe report: sounds.replaced lists {probe_sound}")
                 elif probe_sound:
                     failures.append(f"probe report: sounds.replaced missing {probe_sound} (got {replaced_sounds[:5]})")
+
+                # C2 report surfaces: csv provenance + unsupported-edit loudness
+                csv_result = (prep.get("audiogroupPatches") or {}).get("voidstranger_data.csv", "")
+                if str(csv_result).startswith("tree-differs-from-donor"):
+                    evidence.append(f"probe report: csv provenance recorded ({csv_result[:60]})")
+                else:
+                    failures.append(f"probe report: csv provenance not recorded as tree-differs-from-donor (got {csv_result!r})")
+                unsupported = prep.get("unsupportedDiffs") or []
+                font_hits = [u for u in unsupported if font_probe_name and f"fonts/{font_probe_name}" in u]
+                if font_hits:
+                    evidence.append(f"probe report: unsupported font edit loudly reported ({font_hits[0][:80]})")
+                else:
+                    failures.append(f"probe report: unsupportedDiffs does not name fonts/{font_probe_name} — "
+                                    f"the dead-edit surface is silent again (got {unsupported[:3]})")
                 pmm = prep.get("roomRoundtripMismatches")
                 if pmm is not None:
                     # Byte-mismatches are expected for EDITED rooms: this test

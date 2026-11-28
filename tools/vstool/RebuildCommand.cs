@@ -212,17 +212,53 @@ namespace vstool
 
             // ---------------------------------------------------------------
             // Phase D: companions — verbatim copy, audiogroups patched where
-            // tree sound bytes differ.
+            // tree sound bytes differ. voidstranger_data.csv is TREE-SOURCED
+            // (textdb is a writable surface — the bilingual text database is
+            // the highest-value mod surface in this game); audiogroup .dat
+            // files stay donor-sourced with blob splicing.
             // ---------------------------------------------------------------
             var companions = new List<string>();
             string donorDir = Path.GetDirectoryName(options.DataWinPath) ?? ".";
             var datPatchResults = new Dictionary<string, object>();
+            var textdbSection = new AssetDiffSection();
             foreach (string companion in CompanionFiles)
             {
                 string src = Path.Combine(donorDir, companion);
+                string dst = Path.Combine(outDir, companion);
+
+                if (companion == "voidstranger_data.csv")
+                {
+                    // Tree-sourced companion: the tree is the source of truth,
+                    // and editing tree/textdb/voidstranger_data.csv must land
+                    // in the output verbatim. Missing tree file => donor copy
+                    // with a loud error (same shape as missing-tree-file
+                    // handling everywhere else: degraded output, loud report).
+                    string treeCsv = Path.Combine(options.TreeDir, "textdb", "voidstranger_data.csv");
+                    if (!File.Exists(treeCsv))
+                    {
+                        textdbSection.MissingTreeFiles.Add("textdb/voidstranger_data.csv");
+                        textdbSection.Errors.Add("tree/textdb/voidstranger_data.csv missing — donor csv copied; " +
+                            "the tree is the source of truth and does not fully represent the game");
+                        if (!File.Exists(src))
+                            continue;
+                        File.Copy(src, dst, overwrite: true);
+                        companions.Add(companion);
+                        datPatchResults[companion] = "missing-in-tree-copied-donor";
+                        continue;
+                    }
+                    File.Copy(treeCsv, dst, overwrite: true);
+                    byte[] treeCsvBytes = File.ReadAllBytes(treeCsv);
+                    bool differs = !File.Exists(src) || !treeCsvBytes.AsSpan().SequenceEqual(File.ReadAllBytes(src));
+                    companions.Add(companion + (differs ? " (tree, differs from donor)" : " (tree)"));
+                    datPatchResults[companion] = differs
+                        ? "tree-differs-from-donor sha256:" + Sha256Hex(treeCsvBytes)
+                        : "tree-matches-donor";
+                    if (differs)
+                        Console.Error.WriteLine("rebuild: voidstranger_data.csv taken from tree/textdb (differs from donor — tree edit lands in output)");
+                    continue;
+                }
                 if (!File.Exists(src))
                     continue;
-                string dst = Path.Combine(outDir, companion);
 
                 if (companion.StartsWith("audiogroup", StringComparison.Ordinal) &&
                     int.TryParse(companion.Substring("audiogroup".Length, 1), out int groupNum))
@@ -261,6 +297,20 @@ namespace vstool
                 }
             }
 
+            // ---------------------------------------------------------------
+            // Phase E: unsupported-surface edit detection. baseline.json pins
+            // the as-built sha256 of every tree file the Phase-1 rebuild does
+            // NOT consume (fonts/shaders/tilesets/backgrounds/paths/extensions/
+            // strings, project.json content, textdb/decoded.csv, sprite frame
+            // PNGs). Edits to those files cannot land in the output — they
+            // would evaporate SILENTLY. Hash-diff them and report every diff
+            // loudly instead (being loud is the fix; applying them is
+            // structural Phase-2+ work).
+            // ---------------------------------------------------------------
+            List<string> unsupportedDiffs = UnsupportedSections.Scan(options.TreeDir);
+            foreach (string ud in unsupportedDiffs)
+                Console.Error.WriteLine("rebuild: UNSUPPORTED EDIT: " + ud);
+
             stopwatch.Stop();
 
             var report = new RebuildReport
@@ -295,7 +345,9 @@ namespace vstool
                     Sprites = spriteDiff,
                     Sounds = soundDiff,
                     Rooms = roomDiff,
+                    Textdb = textdbSection,
                 },
+                UnsupportedDiffs = unsupportedDiffs,
                 RoomRoundtripMismatches = roundtripMismatches,
             };
 
@@ -754,6 +806,10 @@ namespace vstool
                 throw new UsageException($"tree has no gml/ section: {treeDir} — run python3 tools/treebuilder/build.py first");
             if (!File.Exists(Path.Combine(treeDir, "project.json")))
                 throw new UsageException($"tree has no project.json: {treeDir} — run python3 tools/treebuilder/build.py first");
+            if (!File.Exists(Path.Combine(treeDir, "baseline.json")))
+                throw new UsageException($"tree has no baseline.json: {treeDir} — the as-built hash manifest of not-consumed " +
+                    "tree files (docs/tree-format.md §7) required for unsupported-edit detection. " +
+                    "Run python3 tools/treebuilder/build.py --force to regenerate the tree");
 
             // --out: a path ending in .win is the output file (companions/report
             // land beside it); anything else is the output directory.
@@ -847,6 +903,9 @@ namespace vstool
 
             [System.Text.Json.Serialization.JsonPropertyName("roomRoundtripMismatches")]
             public List<string>? RoomRoundtripMismatches { get; set; }
+
+            [System.Text.Json.Serialization.JsonPropertyName("unsupportedDiffs")]
+            public required List<string> UnsupportedDiffs { get; set; }
         }
 
         private sealed class GmlSection
@@ -880,6 +939,9 @@ namespace vstool
 
             [System.Text.Json.Serialization.JsonPropertyName("rooms")]
             public required AssetDiffSection Rooms { get; set; }
+
+            [System.Text.Json.Serialization.JsonPropertyName("textdb")]
+            public required AssetDiffSection Textdb { get; set; }
         }
 
         private sealed class PinnedEntry
@@ -2053,6 +2115,120 @@ namespace vstool
                 layers,
             };
             return JsonSerializer.Serialize(obj, CanonicalJsonOptions);
+        }
+    }
+
+
+    // ===================================================================
+    // UnsupportedSections — hash-diff detection for tree surfaces the
+    // Phase-1 rebuild does NOT consume. The rules here MUST mirror
+    // tools/treebuilder/build.py's iter_watched_files (both implement
+    // docs/tree-format.md §7):
+    //
+    //   - project.json                                    whole file content
+    //   - fonts/, shaders/, tilesets/, backgrounds/,
+    //     paths/, extensions/, strings/                 every file, recursive
+    //   - textdb/decoded.csv                            decoded reference only
+    //   - sprites/<name>/frame-*.png                    pixel edits invisible
+    //
+    // Scan() compares the tree against baseline.json and returns one loud
+    // string per modified/deleted/added not-consumed file. A malformed or
+    // schema-foreign baseline.json is not silently ignored: it yields one
+    // "cannot-verify" entry, which is itself an unsupported-diff-class
+    // signal (the gate treats it as degradation — fail closed).
+    // ===================================================================
+    internal static class UnsupportedSections
+    {
+        private static readonly string[] WatchSections =
+        {
+            "fonts", "shaders", "tilesets", "backgrounds", "paths", "extensions", "strings",
+        };
+
+        private static readonly System.Text.RegularExpressions.Regex FrameRe =
+            new System.Text.RegularExpressions.Regex(@"^frame-\d+\.png$");
+
+        private static IEnumerable<string> EnumerateWatched(string treeDir)
+        {
+            // project.json content is provenance-only in Phase 1 (the rebuild
+            // gates on its presence, never reads it) — an edit is invisible.
+            string projectJson = Path.Combine(treeDir, "project.json");
+            if (File.Exists(projectJson))
+                yield return "project.json";
+            foreach (string section in WatchSections)
+            {
+                string root = Path.Combine(treeDir, section);
+                if (!Directory.Exists(root))
+                    continue;
+                foreach (string file in Directory.GetFiles(root, "*", SearchOption.AllDirectories).OrderBy(f => f, StringComparer.Ordinal))
+                    yield return Rel(treeDir, file);
+            }
+            string decoded = Path.Combine(treeDir, "textdb", "decoded.csv");
+            if (File.Exists(decoded))
+                yield return "textdb/decoded.csv";
+            string spritesRoot = Path.Combine(treeDir, "sprites");
+            if (Directory.Exists(spritesRoot))
+            {
+                foreach (string dir in Directory.GetDirectories(spritesRoot).OrderBy(d => d, StringComparer.Ordinal))
+                {
+                    foreach (string file in Directory.GetFiles(dir).OrderBy(f => f, StringComparer.Ordinal))
+                    {
+                        if (FrameRe.IsMatch(Path.GetFileName(file)))
+                            yield return Rel(treeDir, file);
+                    }
+                }
+            }
+        }
+
+        private static string Rel(string root, string path)
+        {
+            return Path.GetRelativePath(root, path).Replace(Path.DirectorySeparatorChar, '/');
+        }
+
+        public static List<string> Scan(string treeDir)
+        {
+            var diffs = new List<string>();
+            string baselinePath = Path.Combine(treeDir, "baseline.json");
+            Dictionary<string, string> baseline;
+            try
+            {
+                using var doc = JsonDocument.Parse(File.ReadAllText(baselinePath));
+                baseline = new Dictionary<string, string>(StringComparer.Ordinal);
+                foreach (JsonProperty prop in doc.RootElement.GetProperty("files").EnumerateObject())
+                    baseline[prop.Name] = prop.Value.GetString() ?? "";
+            }
+            catch (Exception ex)
+            {
+                diffs.Add($"baseline.json unreadable or malformed ({ex.GetType().Name}: {ex.Message}) — " +
+                    "not-consumed tree sections cannot be verified; regenerate the tree with build.py --force");
+                return diffs;
+            }
+
+            var present = new HashSet<string>(EnumerateWatched(treeDir), StringComparer.Ordinal);
+
+            // modified + deleted (baseline-pinned files)
+            foreach (var (rel, expectedHash) in baseline.OrderBy(kv => kv.Key, StringComparer.Ordinal))
+            {
+                string full = Path.Combine(treeDir, rel.Replace('/', Path.DirectorySeparatorChar));
+                if (!File.Exists(full))
+                {
+                    diffs.Add($"{rel}: deleted — the Phase-1 rebuild does not consume this file " +
+                        "(the deletion is invisible in the output; nothing to apply)");
+                    continue;
+                }
+                string actual = RebuildCommand.Sha256Hex(full);
+                if (!string.Equals(actual, expectedHash, StringComparison.Ordinal))
+                    diffs.Add($"{rel}: content differs from as-built baseline — the Phase-1 rebuild does not consume this file " +
+                        "(the edit is invisible in the output; nothing to apply)");
+            }
+
+            // added (present in tree, not in baseline)
+            foreach (string rel in present.OrderBy(r => r, StringComparer.Ordinal))
+            {
+                if (!baseline.ContainsKey(rel))
+                    diffs.Add($"{rel}: added — the Phase-1 rebuild does not consume this file " +
+                        "(the addition is invisible in the output; additive assets are structural Phase-2+ work)");
+            }
+            return diffs;
         }
     }
 

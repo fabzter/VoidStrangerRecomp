@@ -76,7 +76,16 @@ def link_or_copy(src, dst):
     decompiled/ are derived artifacts regenerable from original/, and nothing
     in the pipeline mutates files in place. Fallback covers cross-device links
     and filesystems without hardlink support.
+
+    Donor-sourced files MUST NOT go through here — use copy_verbatim(): a
+    hardlink into original/ shares an inode with the PRISTINE DONOR itself,
+    and a truncate-in-place edit of the tree file then corrupts original/
+    (the sha256 donor gate bricks everything). decompiled/ is regenerable;
+    original/ is not.
     """
+    real = os.path.realpath(src)
+    if real.startswith(os.path.realpath(ORIGINAL) + os.sep):
+        raise RuntimeError(f"refusing to hardlink donor-sourced file {src} — copy_verbatim() required")
     if os.path.lexists(dst):
         os.remove(dst)
     try:
@@ -85,6 +94,17 @@ def link_or_copy(src, dst):
     except OSError:
         shutil.copyfile(src, dst)
         _stats["copied"] += 1
+
+
+def copy_verbatim(src, dst):
+    """Byte-identical COPY, never a hardlink — mandatory for donor-sourced
+    files (original/). See link_or_copy's donor note: the tree must never
+    share an inode with original/, or in-place edits corrupt the pristine
+    donor."""
+    if os.path.lexists(dst):
+        os.remove(dst)
+    shutil.copyfile(src, dst)
+    _stats["copied"] += 1
 
 
 def write_json(dst, obj):
@@ -329,10 +349,16 @@ def build_strings(tree):
 
 def build_textdb(tree):
     """§1.5: the encoded companion csv from original/ byte-identical, plus the
-    decoded bilingual text database from the extraction byte-identical."""
+    decoded bilingual text database from the extraction byte-identical.
+
+    The csv is COPY_VERBATIM, never hardlinked: it is sourced from original/
+    itself, and a hardlink would share an inode with the pristine donor — a
+    truncate-in-place edit in the tree would corrupt original/ and brick the
+    sha256 donor gate. The csv is a WRITABLE tree surface (the rebuilder uses
+    it as the companion source); writable surfaces must be safe to edit."""
     dst_dir = os.path.join(tree, "textdb")
-    link_or_copy(os.path.join(ORIGINAL, "voidstranger_data.csv"),
-                 os.path.join(dst_dir, "voidstranger_data.csv"))
+    copy_verbatim(os.path.join(ORIGINAL, "voidstranger_data.csv"),
+                  os.path.join(dst_dir, "voidstranger_data.csv"))
     link_or_copy(os.path.join(DECOMPILED, "script_grid_decoded.csv"),
                  os.path.join(dst_dir, "decoded.csv"))
     return 2
@@ -370,6 +396,90 @@ def build_extensions(tree):
     for e in extensions:
         write_json(os.path.join(dst_dir, e["name"].lower() + ".json"), e)
     return len(extensions)
+
+# ---------------------------------------------------------------------------
+# baseline.json — as-built hashes of the NOT-CONSUMED tree surfaces.
+#
+# The rebuilder (vstool rebuild) consumes only gml/, rooms/, sprite meta.json,
+# sounds/, and textdb/voidstranger_data.csv. Every other tree file is a
+# provenance/dead-edit surface in Phase 1: editing it changes nothing in the
+# output. baseline.json pins the as-built sha256 of exactly those files so the
+# rebuilder can hash-diff them and REPORT edits loudly (report.unsupportedDiffs)
+# instead of letting them evaporate silently. The rules here MUST mirror the
+# scanning rules in vstool RebuildCommand (UnsupportedSections) — both sides
+# implement the same spec, documented in docs/tree-format.md §7:
+#
+#   - project.json                                    whole file (content)
+#   - fonts/, shaders/, tilesets/, backgrounds/,
+#     paths/, extensions/, strings/                   every file, recursively
+#   - textdb/decoded.csv                              decoded reference only
+#     (textdb/voidstranger_data.csv IS consumed — not watched)
+#   - sprites/<name>/frame-*.png                      pixel edits are invisible
+#     (texture repacking is out of Phase-1 scope; meta.json IS consumed)
+#
+# Consumed sections (gml/, rooms/, sounds/, sprite meta.json) are NOT in the
+# baseline — their diffs are real replacements handled by the asset diff.
+# ---------------------------------------------------------------------------
+BASELINE_WATCH_SECTIONS = ["fonts", "shaders", "tilesets", "backgrounds", "paths", "extensions", "strings"]
+
+
+def iter_watched_files(tree):
+    """Yield tree-relative paths (forward slashes) of every file the rebuild
+    does NOT consume — the baseline.json watch set. Must mirror vstool's
+    UnsupportedSections scanner exactly."""
+    watched = []
+    watched.append("project.json")
+    for section in BASELINE_WATCH_SECTIONS:
+        root = os.path.join(tree, section)
+        if not os.path.isdir(root):
+            continue
+        for dirpath, _dirs, files in os.walk(root):
+            for f in sorted(files):
+                rel = os.path.relpath(os.path.join(dirpath, f), tree)
+                watched.append(rel.replace(os.sep, "/"))
+    decoded = os.path.join(tree, "textdb", "decoded.csv")
+    if os.path.isfile(decoded):
+        watched.append("textdb/decoded.csv")
+    sprites_root = os.path.join(tree, "sprites")
+    if os.path.isdir(sprites_root):
+        import re as _re
+        frame_re = _re.compile(r"^frame-\d+\.png$")
+        for name in sorted(os.listdir(sprites_root)):
+            sdir = os.path.join(sprites_root, name)
+            if not os.path.isdir(sdir):
+                continue
+            for f in sorted(os.listdir(sdir)):
+                if frame_re.match(f):
+                    watched.append(f"sprites/{name}/{f}")
+    return sorted(set(watched))
+
+
+def sha256_file(path):
+    import hashlib
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def build_baseline(tree):
+    """Write tree/baseline.json: sha256 of every not-consumed tree file as
+    built. Consumed by vstool rebuild to loud-report edits that cannot land
+    in the output (docs/tree-format.md §7)."""
+    files = {}
+    for rel in iter_watched_files(tree):
+        files[rel] = sha256_file(os.path.join(tree, rel.replace("/", os.sep)))
+    baseline = {
+        "format": 1,
+        "generatedBy": "tools/treebuilder/build.py",
+        "purpose": "as-built sha256 of tree files the Phase-1 rebuild does NOT consume; "
+                   "vstool rebuild hash-diffs these and reports edits as unsupportedDiffs "
+                   "(docs/tree-format.md §7)",
+        "files": files,
+    }
+    write_json(os.path.join(tree, "baseline.json"), baseline)
+    return len(files)
 
 
 def main():
@@ -461,6 +571,9 @@ def main():
     n_ext = build_extensions(tree)
     print(f"extensions: {n_ext} extension records")
 
+    n_baseline = build_baseline(tree)
+    print(f"baseline.json: {n_baseline} not-consumed files hash-pinned "
+          f"(rebuild unsupported-edit detection, tree-format.md §7)")
     print(f"tree written: {tree}")
     print(f"copy stats: {_stats['linked']} hardlinked, {_stats['copied']} byte-copied, "
           f"{_stats['synthesized']} synthesized json")

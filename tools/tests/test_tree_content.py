@@ -609,6 +609,70 @@ def main():
         else:
             ok(f"textdb: {dst_rel} byte-identical ({label})")
 
+    # Donor-inode independence (C2 regression): the encoded csv is sourced from
+    # original/ ITSELF. A hardlink would share the pristine donor's inode, and a
+    # truncate-in-place edit of the tree file would corrupt original/ — bricking
+    # the sha256 donor gate. build.py must COPY donor-sourced files, never link.
+    tree_csv_st = os.stat(os.path.join(TREE, "textdb", "voidstranger_data.csv"))
+    orig_csv_st = os.stat(os.path.join(ORIGINAL, "voidstranger_data.csv"))
+    if tree_csv_st.st_ino == orig_csv_st.st_ino:
+        bad("textdb/voidstranger_data.csv SHARES AN INODE with original/voidstranger_data.csv — "
+            "in-place edits would corrupt the pristine donor (build.py must copy, not hardlink)")
+    else:
+        ok("textdb: voidstranger_data.csv inode-independent of the pristine donor (copy, not hardlink)")
+
+    # ------------------------------------------------------------------
+    # baseline.json — the as-built hash manifest of not-consumed tree files
+    # (docs/tree-format.md §7). The rebuilder hash-diffs these to loud-report
+    # edits that cannot land; the manifest must exist, cover the watch surface,
+    # and hash-match the tree as built. A mismatch here means either an edit
+    # (which the byte-exactness checks above also catch) or builder drift.
+    # ------------------------------------------------------------------
+    import hashlib
+    baseline_path = os.path.join(TREE, "baseline.json")
+    if not os.path.isfile(baseline_path):
+        bad("baseline.json missing — the rebuild cannot detect unsupported-section edits without it")
+    else:
+        try:
+            baseline = json.load(open(baseline_path))
+            bfiles = baseline.get("files", {})
+            bl_problems = []
+            if not bfiles:
+                bl_problems.append("files map empty")
+            for required_key in ("project.json", "textdb/decoded.csv"):
+                if required_key not in bfiles:
+                    bl_problems.append(f"{required_key} absent from the watch manifest")
+            n_frames = sum(1 for k in bfiles if k.startswith("sprites/") and "/frame-" in k)
+            if n_frames == 0:
+                bl_problems.append("no sprite frame PNGs in the watch manifest")
+            if "textdb/voidstranger_data.csv" in bfiles:
+                bl_problems.append("textdb/voidstranger_data.csv IS watched but the csv is consumed — "
+                                   "watch rules diverged from the consumption contract")
+            mismatches = []
+            missing_watched = []
+            for rel, expected in bfiles.items():
+                full = os.path.join(TREE, rel.replace("/", os.sep))
+                if not os.path.isfile(full):
+                    missing_watched.append(rel)
+                    continue
+                h = hashlib.sha256()
+                with open(full, "rb") as fh:
+                    for chunk in iter(lambda: fh.read(1 << 20), b""):
+                        h.update(chunk)
+                if h.hexdigest() != expected:
+                    mismatches.append(rel)
+            if bl_problems:
+                bad("baseline.json schema/coverage: " + "; ".join(bl_problems))
+            elif missing_watched or mismatches:
+                bad(f"baseline.json drift: {len(missing_watched)} watched files missing "
+                    f"(first: {(missing_watched or ['-'])[0]}), {len(mismatches)} hash-mismatched "
+                    f"(first: {(mismatches or ['-'])[0]}) — edit or builder drift")
+            else:
+                ok(f"baseline.json: {len(bfiles)} not-consumed files hash-verified "
+                   f"({n_frames} sprite frames), watch rules consistent with the consumption contract")
+        except Exception as ex:
+            bad(f"baseline.json does not parse: {ex}")
+
     # ------------------------------------------------------------------
     # Split/synthesized sections: paths, backgrounds, extensions
     # ------------------------------------------------------------------

@@ -55,6 +55,7 @@ EXPECTED_DIRS = [
 ]
 EXPECTED_FILES = [
     "project.json",
+    "baseline.json",
     "sounds/_groups.json",
     "strings/strings.json",
     "textdb/voidstranger_data.csv",
