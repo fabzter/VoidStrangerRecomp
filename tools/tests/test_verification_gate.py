@@ -10,6 +10,7 @@ Run: python3 tools/tests/test_verification_gate.py
 Exit 0 = all pass, 1 = failure.
 """
 
+import importlib
 import json
 import os
 import subprocess
@@ -83,21 +84,35 @@ check(b'"_meta"' in after, "committed suite carries _meta")
 sys.path.insert(0, os.path.join(REPO, "tools/verify"))
 import playback_diff  # noqa: E402
 
+importlib.reload(playback_diff)  # never trust a stale cached module: the masks evolve
 masks = playback_diff.VOLATILE_MASKS
 check("Player Info" in masks, "volatile mask pins Player Info")
 total_payload_hex = 1810  # ds_player_info grid hex length (fixed grid size)
-masked = sum(hi - lo for lo, hi in masks["Player Info"])
+masked = sum(hi - lo for lo, hi, _a in masks["Player Info"])
 check(masked < total_payload_hex * 0.05,
       f"mask covers only {masked}/{total_payload_hex} hex chars ({100*masked/total_payload_hex:.1f}%) — overreach would gut save comparison")
 
-# mask application: a synthetic Player Info line is masked exactly in-window
-line = 'Player Info="' + "A" * 1810 + '"\n'
-out = playback_diff.mask_volatile(line)
-payload = out.split('"')[1]
-lo, hi = masks["Player Info"][0]
-check(payload[lo:hi] == "0" * (hi - lo), "mask zeroes the first volatile window")
-check(payload[100] == "A" and payload[1700] == "A",
-      "mask leaves out-of-window bytes untouched (sensitivity witness)")
+# mask application: a synthetic Player Info line is masked exactly in-window —
+# absolute windows at their positions AND end-relative windows near the tail.
+# Regression evidence: out/verify/20261128-014748 backups carry a 16-hex-shorter
+# payload than save.vs (1794 vs 1810), shifting the timestamp doubles — only
+# end-relative masking catches them in both lengths.
+for plen in (1810, 1794):
+    line = 'Player Info="' + "A" * plen + '"\n'
+    out = playback_diff.mask_volatile(line)
+    payload = out.split('"')[1]
+    lo, hi, anchor = masks["Player Info"][0]
+    assert anchor == "start"
+    check(payload[lo:hi] == "0" * (hi - lo), f"mask zeroes first absolute window (len {plen})")
+    # end-relative windows: last two entries
+    for lo, hi, anchor in masks["Player Info"]:
+        if anchor != "end":
+            continue
+        lo_a, hi_a = plen + lo, plen + hi
+        check(payload[lo_a:hi_a] == "0" * (hi_a - lo_a),
+              f"mask zeroes end-relative window [{lo},{hi}) at len {plen}")
+    check(payload[100] == "A" and payload[plen - 1] == "A" and payload[plen - 1500] == "A",
+          f"mask leaves out-of-window bytes untouched at len {plen} (sensitivity witness)")
 
 # --------------------------------------------------------------------------
 # harness-primitive unit tests

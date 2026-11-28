@@ -55,8 +55,10 @@ are then compared on:
    triggers `scr_savegame` (plus the exit-time save). Both runs must produce a
    structurally valid `save.vs` INI (`[Save1]` section, all 26 keys, hex-valid
    ds_grid payloads) plus the backup rotation files. Then the two saves are
-   compared byte-for-byte after masking three empirically-pinned wall-clock
-   cells (see below); `settings.vs` is compared byte-exact.
+   compared byte-for-byte after masking the empirically-pinned wall-clock
+   windows (see below); the backup rotation files are compared through the
+   same mask (positions there are end-relative because earlier payloads are
+   shorter); `settings.vs` is compared byte-exact.
 
 ## What the input suite covers
 
@@ -95,28 +97,45 @@ verified empirically frame-by-frame on the original binary before inclusion
 
 ## The wall-clock mask — why it exists and why it's safe
 
-The save file's hex-encoded grids contain four accumulator/timer cells that
+The save file's hex-encoded grids contain six wall-clock windows that
 flip run-to-run **even on the same binary with the same inputs** (proven by a
-4-run control experiment, `out/verify-probe/ctrl-v-*`, and by a divergence
-caught in the final PASS-gate run): the playtime accumulator double, the
+4-run control experiment, `out/verify-probe/ctrl-v-*`, and by two divergences
+caught in PASS-candidate gate runs): the playtime accumulator double, the
 persisted whole-seconds playtime scalar (co-varies exactly with the
 `obj_inventory` `str_secs` display string — a 4-vs-5 flip under CPU contention
-while all five identical-input control pairs agree), a coarse ms-resolution
-timer, and `ds_rcrds[1]` (10 vs 11 across frame-identical runs). These are
-wall-clock quantization noise, not behavior — the same runs' frame dumps
-compare bit-identical after normalization.
+while all five identical-input control pairs agree), two wall-clock
+**timestamp** doubles (decoded: days since 1899-12-30, quantized to exactly
+1/86400 — a one-second flip when the two parallel runs' save writes straddle a
+second boundary, proven in `out/verify/20261128-014748` where the frame dumps
+compared bit-identical), `ds_rcrds[1]` (10 vs 11 across frame-identical runs),
+plus the fine-resolution derived timestamp. These are wall-clock quantization
+noise, not behavior — the same runs' frame dumps compare bit-identical after
+normalization.
+
+Because the ds_grid **grows mid-payload** as progress flags append cells,
+positions after the insertion point are only stable **end-relative**: the
+exit-time `save.vs` payload (1810 hex chars) is 16 chars longer than the
+backup rotation's earlier payloads (1794 hex), so the timestamp doubles sit at
+different absolute positions in each. The mask therefore pins the two
+timestamp windows **end-relative** (`(lo, hi, "end")` entries in
+`VOLATILE_MASKS`); the early-grid windows (playtime, whole-seconds) are stable
+absolute positions. The original pinning wrongly declared the base timestamp
+cell "input-deterministic" on four control runs that happened to land in the
+same wall-clock second — a sampling error, disproven 2026-11-28.
 
 The same wall-clock family appears in frame dumps: `obj_inventory`'s
 `str_secs`/`str_mins`/`str_hours` playtime display strings join `rcds_ms` and
 `str_msecs` in the harness's `WALL_CLOCK_VARS` normalization set.
 
 The mask zeroes exactly those proven-volatile hex windows
-(`playback_diff.py:VOLATILE_MASKS`, positions pinned by the control experiment)
-and nothing else. Everything else in the save — including the push counters in
-the same grid — is compared exactly: a behavioral change in any covered system
-still flips bytes outside the mask and fails the gate. A neighboring
-input-deterministic timer cell is deliberately left unmasked as a sensitivity
-witness.
+(`playback_diff.py:VOLATILE_MASKS`) and nothing else — 60 of 1810 hex chars
+(3.3%), overreach-guarded by test at 5%. Everything else in the save —
+including the push counters in the same grid — is compared exactly: a
+behavioral change in any covered system still flips bytes outside the mask and
+fails the gate. Sensitivity is not asserted but re-proven on change: the
+tamper run's artifacts (`out/verify/20261128-003224/`, inverted movement step)
+still diverge in `theroom`, limbo/vc flags, and unmasked payload regions under
+the final widened mask, while both noise-fail artifacts pass bit-identical.
 
 ## What the smoke stage checks
 
@@ -159,11 +178,11 @@ The gate is strong where it looks and blind where it doesn't. Honest list:
 3. **Visual/audio fidelity.** The comparison is state-deep, not pixel- or
    waveform-deep: rendering and mixing are neither captured nor diffed.
    Deferred to Phase 4 tiers (oracle capture comparison).
-4. **Wall-clock-masked cells.** Exactly three hex windows in the save
-   comparison are masked (proven volatile). A behavioral change confined
-   *exclusively* to those cells would be invisible — but those cells are
-   accumulator outputs, and their inputs (frames played, timer state) are
-   covered by the frame-dump comparison.
+4. **Wall-clock-masked cells.** Six hex windows in the save comparison are
+   masked (proven volatile; 3.3% of the Player Info payload). A behavioral
+   change confined *exclusively* to those cells would be invisible — but those
+   cells are wall-clock outputs (playtime, timestamps), and their inputs
+   (frames played, timer state) are covered by the frame-dump comparison.
 5. **gmrunner vs Butterscotch engine differences.** The smoke stage only
    checks error-freedom, not behavior-vs-original (no comparison oracle in
    smoke mode). A behavioral regression visible only to gmrunner's engine

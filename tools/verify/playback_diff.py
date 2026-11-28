@@ -46,27 +46,52 @@ DEFAULT_SUITE = os.path.join(REPO, "tools/verify/playback_suite.json")
 # (frame dumps of the same runs compare identical after normalization):
 #   Player Info hex [180,196): the playtime accumulator double (~95s at frame
 #     5800 — seconds-resolution wall clock)
-#   Player Info hex [726,740): a coarse timer accumulator trailing bytes
-#     (ms-resolution: even frame-identical runs land on different quantized
-#     values; note a NEIGHBORING timer cell just before it is input-
-#     deterministic and stays unmasked)
+#   Player Info hex end-relative [-1080,-1060): a fine-resolution wall-clock
+#     timestamp double (ms-resolution: even frame-identical runs land on different
+#     quantized values)
+#   Player Info hex end-relative [-1104,-1088) (added 2026-11-28): the base
+#     wall-clock timestamp double the fine cell derives from — wrongly pinned as
+#     input-deterministic in the original experiment (sampling error; see
+#     VOLATILE_MASKS comments). End-relative because the grid grows mid-payload:
+#     save.vs (1810 hex) vs backups (1794 hex) place these 16 positions apart.
 #   Rcrds hex [182,194): ds_rcrds[1] — a wall-clock counter that was 10 vs 11
 #     across frame-identical same-binary runs
 # Everything else in the save — including push counters in the same Player Info
 # grid — is input-deterministic and compared exactly. Masking is per-key,
 # per-hex-window; a behavioral diff anywhere else still fails the gate.
 VOLATILE_MASKS = {
-    # Wall-clock volatile cells, pinned empirically (see docs/verification-loop.md):
-    #   Player Info [180,196)  playtime accumulator double
-    #   Player Info [200,208)  persisted whole-seconds playtime scalar — co-varies exactly
-    #                          with obj_inventory str_secs (4/5 divergence under CPU
-    #                          contention; consistent across all five identical-input
-    #                          control pairs incl. playtimes differing by 14s)
-    #   Player Info [726,740)  coarse ms timer cell
-    #   Rcrds      [182,194)   ds_rcrds[1] wall-clock counter (10 vs 11 across
-    #                          frame-identical control runs)
-    "Player Info": [(180, 196), (200, 208), (726, 740)],
-    "Rcrds": [(182, 194)],
+    # Wall-clock volatile cells, pinned empirically (see docs/verification-loop.md).
+    # Each window is (lo, hi, anchor): anchor "start" = absolute hex position in the
+    # payload, anchor "end" = hex position measured back from the END of the payload.
+    # The grid grows mid-payload as progress flags append cells, so anything after
+    # the insertion point is only stable end-relative — in particular save.vs and
+    # the backup rotation carry different-length payloads (1810 vs 1794 hex) and
+    # absolute masks silently miss there.
+    #   Player Info [180,196)start  playtime accumulator double
+    #   Player Info [200,208)start  persisted whole-seconds playtime scalar — co-varies
+    #                               exactly with obj_inventory str_secs (4/5 divergence
+    #                               under CPU contention; consistent across all five
+    #                               identical-input control pairs incl. playtimes
+    #                               differing by 14s)
+    #   Player Info [-1104,-1088)end wall-clock TIMESTAMP double (days since 1899-12-30 —
+    #                               decode proven: identical-input runs write values
+    #                               quantized to exactly 1/86400 = one second). The T7
+    #                               pinning called the neighboring timer "input-
+    #                               deterministic" on 4 control runs that all landed in
+    #                               the same wall-clock second — sampling error,
+    #                               disproven 2026-11-28 (out/verify/20261128-014748):
+    #                               parallel orig/rebuilt runs straddling a second
+    #                               boundary write timestamps differing by exactly
+    #                               1/86400 while frame dumps compare bit-identical.
+    #                               Full double masked.
+    #   Player Info [-1080,-1060)end the derived fine-resolution timestamp double
+    #                               (ts2 = ts1 + ~8e-5 days; same wall-clock class)
+    #                               including its leading zero bytes.
+    #   Rcrds      [182,194)start   ds_rcrds[1] wall-clock counter (10 vs 11 across
+    #                               frame-identical control runs)
+    "Player Info": [(180, 196, "start"), (200, 208, "start"),
+                    (-1104, -1088, "end"), (-1080, -1060, "end")],
+    "Rcrds": [(182, 194, "start")],
 }
 
 
@@ -134,8 +159,10 @@ def mask_volatile(ini_text):
             head, rest = line.split('"', 1)
             payload, tail = rest.rsplit('"', 1)
             chars = list(payload)
-            for lo, hi in VOLATILE_MASKS[key]:
-                for i in range(lo, min(hi, len(chars))):
+            for lo, hi, anchor in VOLATILE_MASKS[key]:
+                if anchor == "end":
+                    lo, hi = len(chars) + lo, len(chars) + hi
+                for i in range(max(0, lo), min(hi, len(chars))):
                     chars[i] = "0"
             line = head + '"' + "".join(chars) + '"' + tail
         out.append(line)
