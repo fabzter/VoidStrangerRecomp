@@ -9,9 +9,11 @@ Toolchain: UndertaleModLib/Underanalyzer (UTMT CLI v0.9.2.0) via `tools/vstool`.
 **Every root-level code entry in Void Stranger decompiles and recompiles cleanly with
 the same toolchain, and the rebuilt data.win is behaviorally identical to the donor
 under input playback.** No bytecode fast-path is needed for correctness; no entry
-needs to be bytecode-pinned on day one. `gml/_provenance.json` remains available as
-a mechanism for future use (e.g. entries later found divergent under wider testing)
-but starts empty — there is no failure list to seed it with.
+needs to be bytecode-pinned on day one. (Historical note: this verdict originally
+envisioned a `gml/_provenance.json` mechanism for future pinned entries. Task 3
+decided the file deliberately does NOT exist — pinning lives in the rebuilder,
+which bytecode-pins any entry that fails compile at rebuild time and reports it
+in `rebuild-report.json`. See `docs/tree-format.md` §3.)
 
 ## 1. Compile rate
 
@@ -122,9 +124,10 @@ corpus breaks the Underanalyzer compiler round trip.
 3. IO layer is byte-perfect lossless, so the only moving part is the compiler — and it
    is now behaviorally validated.
 
-`_provenance.json` design (for Task 3+): keep the mechanism, mark every entry
-compile-clean today. Bytecode-pinning remains the fallback for any entry that later
-fails under the tree-edit pipeline or wider behavioral testing.
+`_provenance.json` design note, superseded by Task 3: the mechanism was NOT adopted
+as a tree file. Bytecode-pinning lives in the rebuilder itself (any entry that fails
+compile keeps donor bytecode and is named in `rebuild-report.json`); a provenance
+file that starts empty forever would be dead weight. See `docs/tree-format.md` §3.
 
 ## 6. Coverage limits (honest caveats)
 

@@ -14,6 +14,7 @@ and later by the Phase-3 `.yyp` completer.
 ```
 tree/
   project.json          # asset order arrays, gen8 config, audiogroup assignments, texture groups
+  baseline.json         # as-built sha256 manifest of the NOT-consumed surfaces (§7)
   gml/<entry>.gml       # one file per code entry, exact decompiled text
   rooms/<name>.json     # full layer data incl. tiles, instances, creation code refs
   sprites/<name>/meta.json + frame-N.png   (+ TPAG target offsets IN meta.json)
@@ -160,12 +161,12 @@ ergonomic layer with a proven reverse mapping.
 | Section | Source | Contract |
 |---|---|---|
 | `rooms/<name>.json` | `decompiled/metadata/rooms/` | **Passthrough of our lossless extraction format** — full layer data including tile layers, instances, creation-code refs. Byte-identical copy; the format is already proven lossless (661 rooms incl. tile data). |
-| `sounds/<name>.{wav,ogg}` | `decompiled/audio/audiogroup_*/` | Byte-identical copy, flat in `sounds/` (sound names are unique across groups — verified: group membership is metadata, not a namespace). `sounds/_groups.json` maps sound name → its verbatim entry from `decompiled/metadata/sounds.json` (`group`, `group_id`, `audio_id`, `flags`, `type`, `file`, `volume`, `pitch`, `preload`, `effects`, `audio_length_ms`, … — keys stay snake_case, passthrough like everything else) — the audiogroup assignment record. |
+| `sounds/<name>.{wav,ogg}` | `decompiled/audio/audiogroup_*/` | Byte-identical copy, flat in `sounds/` (sound names are unique across groups — verified: group membership is metadata, not a namespace). `sounds/_groups.json` maps sound name → its verbatim entry from `decompiled/metadata/sounds.json` — the audiogroup assignment record. The audio file itself is **writable** end-to-end in Phase 1: edited blob bytes are spliced into the copied `audiogroupN.dat` at rebuild time (shipped in Task 5). **Writable keys** (the rebuilder diffs and applies them): `volume`, `pitch`, `preload`, `effects`, `flags_raw`, `type`, `file`. **Consistency-checked** (edits reported as unsupported, never applied): `group_id`, `audio_id` — group/renumber moves are structural Phase-2+. **Provenance only** (never consumed; `output_file` doubles as the file-extension resolution hint): `output_file`, `audio_length_ms`, `byte_size`, `sample_rate`, `channels`, `format_detected`, `external`, `external_copy_ok`, `fell_back_to_empty_wav`, `error`, `flags` (decoded object — write `flags_raw` instead), `group`, `name`. |
 | `tilesets/<name>.json+png` | `decompiled/tilesets/` | Byte-identical copy pair. All 13 Void Stranger backgrounds *are* tilesets (`isTileset: true`); the tileset json carries the richer extraction (tileIds, frame lengths, TPAG provenance). |
 | `fonts/<name>.json+png+glyphs.csv` | `decompiled/fonts/` | PNG + glyph CSV byte-identical; `<name>.json` synthesized from `fonts_summary.json` entry (font metrics) merged with the TPAG texture provenance where available. |
 | `shaders/<name>/{vsh,fsh}.glsl` | `decompiled/shaders/<name>/` | GLSL ES vertex/fragment sources (`GLSL_ES_Vertex.txt` → `vsh.glsl`, `GLSL_ES_Fragment.txt` → `fsh.glsl`) — the portable sources; HLSL binaries are donor artifacts, not tree content. |
 | `strings/strings.json` | `decompiled/strings/strings.json` | Byte-identical copy (26,062-entry string table). Compiler re-emits deduplicated strings on rebuild; the table is provenance/diagnostic data in Phase 1-2. |
-| `textdb/voidstranger_data.csv` | `original/voidstranger_data.csv` | Byte-identical copy of the encoded companion csv (runtime data file, shipped beside data.win). `textdb/decoded.csv` = `decompiled/script_grid_decoded.csv` byte-identical — the decoded bilingual text database (encoding documented in the Phase-0 report). |
+| `textdb/voidstranger_data.csv` | `original/voidstranger_data.csv` | **Writable** — the encoded companion csv (runtime data file, shipped beside data.win). Byte-identical **copy** (never hardlink: the source is `original/` itself, and a shared inode would let an in-place tree edit corrupt the pristine donor). The rebuild copies the TREE file into the output verbatim — csv edits land. `textdb/decoded.csv` = `decompiled/script_grid_decoded.csv` byte-identical — the decoded bilingual text database, **provenance/reference only**: the game reads the encoded csv, never the decoded form, so decoded.csv edits are invisible in the output and are loud-reported as unsupported (§7). Editing workflow: edit `decoded.csv` for readability, then re-encode the rows into `voidstranger_data.csv` — or edit the encoded csv directly. |
 | `paths/<name>.json` | `decompiled/metadata/paths.json` | Split: one file per path (4 paths). |
 | `backgrounds/<name>.json+png` | `decompiled/metadata/backgrounds.json` + `decompiled/tilesets/*.png` | Split: one json per background (GMS2-conversion-oriented records: gms2TileWidth/BorderX/Columns/FrameLength). PNG shared with the tileset of the same name (same asset — backgrounds and tilesets are one table in this game). |
 | `extensions/steamworks.json` | `decompiled/metadata/extensions.json` | The single extension record (Steamworks, init script `steam_init`, function table). |
@@ -178,10 +179,12 @@ ergonomic layer with a proven reverse mapping.
   is *provenance for verification*, not a repacking input. Texture repacking is
   explicitly out of scope (spec builder-check resolution).
 - **No HLSL shader binaries** — donor artifacts.
-- **No `audiogroup*.dat` content decomposition** beyond the extracted wav/ogg files:
-  the .dat files are copied verbatim beside the rebuilt data.win in Phase 1-2 (sounds
-  are donor-carried); `_groups.json` is the assignment record for when sound replacement
-  lands.
+- **No `audiogroup*.dat` content decomposition** beyond the extracted wav/ogg files.
+  The .dat files are copied from the donor beside the rebuilt data.win, and — shipped
+  since Task 5 — **blob-spliced** where tree sound bytes differ: an edited
+  `sounds/<name>.{wav,ogg}` lands in the output .dat as an exact blob replacement,
+  everything else donor-perfect. `_groups.json` is the assignment record the rebuilder
+  diffs SOND scalars against (writable vs provenance keys: §1.5).
 
 ## 3. Why `gml/_provenance.json` does not exist — the strategy-A verdict
 
@@ -235,9 +238,52 @@ reference in the corpus and must be treated as such.
 - **Task 4** (`build.py`): produces this layout from `decompiled/`; copy semantics are
   hardlink-where-possible with copy fallback (tree is large; same filesystem).
 - **Task 5** (`vstool rebuild`): loads donor, injects tree content, recompiles GML from
-  `tree/gml/`. Donor-carried in Phase 1: sprites/sounds/rooms (the donor already has them
-  byte-perfect); the rebuilder replaces them only where tree and donor differ (hashing).
+  `tree/gml/`. Sprites/sounds/rooms are **replaceable surfaces**: the unedited baseline is
+  donor-perfect by construction, and the rebuilder replaces exactly what the tree diffs —
+  sprite meta scalars + TPAG rects, sound SOND scalars + audiogroup blob bytes, full room
+  layer data. `textdb/voidstranger_data.csv` is tree-sourced verbatim. The not-consumed
+  sections are edit-monitored through `baseline.json` (§7), not applied.
 - **Task 6** (`enrich.py`): rewrites `tree/gml/` in place per `_enrichment.json` (see §1.1
   for the byte-identity relationship) and emits enum declarations.
 - **Phase 3** (`.yyp` completer): consumes the same tree — it is the product, neither
   compiler is the source of truth.
+
+## 7. Writable vs provenance vs dead surfaces — the edit contract
+
+The rebuild consumes only part of the tree. Editing a file the rebuild does not
+consume cannot land in the output — those edits are **loud-reported** (never silent)
+instead of applied. The authoritative contract:
+
+| Surface | Status in Phase 1 | What happens on edit |
+|---|---|---|
+| `gml/<entry>.gml` | **writable** | recompiled over the donor code entry; compile failure → bytecode-pinned + named in `pinned[]` (gate fails) |
+| `rooms/<name>.json` | **writable** | full layer replacement; verified representable through write+read by `--verify-roundtrip` |
+| `sprites/<name>/meta.json` | **writable** (scalars + frame TPAG rects) | diffs applied; type/frameCount/textureGroup changes reported unsupported |
+| `sprites/<name>/frame-*.png` | **dead** (pixel edits) | texture repacking is out of scope — pixels are provenance; edits loud-reported via `unsupportedDiffs` |
+| `sounds/<name>.{wav,ogg}` | **writable** | blob bytes spliced into copied `audiogroupN.dat` |
+| `sounds/_groups.json` | **writable keys** per §1.5 | scalar diffs applied; group/audio-id moves unsupported |
+| `textdb/voidstranger_data.csv` | **writable** | copied verbatim into the output (tree-sourced, never donor-sourced) |
+| `textdb/decoded.csv` | **provenance** | decoded reference; the game reads the encoded csv — edits loud-reported via `unsupportedDiffs` |
+| `fonts/`, `shaders/`, `tilesets/`, `backgrounds/`, `paths/`, `extensions/` | **dead** (structural) | repacking/structural Phase-2+ work — edits loud-reported via `unsupportedDiffs` |
+| `strings/strings.json` | **provenance** | compiler re-emits deduplicated strings; the table is diagnostic — edits loud-reported |
+| `project.json` | **structural pin** | content never consumed in Phase 1 (presence-gated only); the asset-order arrays pin index stability for the DIFF, not via re-emission — edits loud-reported |
+| `baseline.json` | **tooling** | as-built sha256 manifest of every dead/provenance surface above; consumed by the rebuild's unsupported-edit scanner |
+
+`baseline.json` mechanics: `build.py` records the as-built sha256 of every file in
+the watch set (the dead/provenance rows above). `vstool rebuild` re-hashes the same
+set (rules mirrored exactly between `build.py:iter_watched_files` and
+`RebuildCommand.UnsupportedSections`) and reports every modification, deletion, or
+addition in `rebuild-report.json` `unsupportedDiffs` — one loud line per file, naming
+the file and why the edit cannot land. The differential gate treats any non-empty
+`unsupportedDiffs` as a failure: an edit that cannot land is a mod that does not
+exist. Consumed surfaces (gml/rooms/sounds/sprite meta/the csv) are NOT in the watch
+set — their diffs are real replacements handled by the asset diff. `baseline.json` is
+regenerated by every `build.py` run; a missing or malformed one fails the rebuild
+before any input is consumed.
+
+Copy semantics addendum (C2): `build.py` hardlinks extraction-sourced files
+(`decompiled/` — regenerable) but byte-COPIES donor-sourced files (`original/` —
+the pristine, irreplaceable input). A hardlink into `original/` would share the
+donor's inode, and a truncate-in-place edit of the tree file would corrupt the
+donor itself; `link_or_copy` hard-refuses donor paths.
+

@@ -11,8 +11,10 @@ behaves exactly like the original game?"*
 tools/verify/differential.sh
 ```
 
-Exit 0 = PASS, exit 1 = behavioral divergence (with a diff summary pointing at
-what diverged), exit 2 = harness/environment error. All artifacts land in
+Exit 0 = PASS, exit 1 = FAIL — either behavioral divergence (diff summary pointing
+at what diverged) or a **degraded rebuild** (tree edits dropped or unsupported,
+named per-item from `rebuild-report.json` before any behavioral stage runs) —
+exit 2 = harness/environment error. All artifacts land in
 `out/verify/<timestamp>/` (symlink `out/verify/latest`); nothing is ever deleted.
 
 This is the permanent protection for all future modding: edit anything in
@@ -23,7 +25,7 @@ fails the run instead of shipping silently.
 
 | Stage | What runs | Duration |
 |---|---|---|
-| 1. rebuild | `vstool rebuild --tree tree/ --donor original/data.win --out out/verify/<ts>/rebuilt` — the complete donor+patch builder (sha256-gated donor preflight) | ~7s |
+| 1. rebuild | `vstool rebuild --tree tree/ --donor original/data.win --out out/verify/<ts>/rebuilt --verify-roundtrip` — the complete donor+patch builder (sha256-gated donor preflight). **The gate then parses `rebuild-report.json`**: any pinned entry, asset error, unmapped/missing tree file, unsupported-section edit, or room roundtrip mismatch fails the gate here, NAMING what dropped — a degraded rebuild ships donor bytes in the affected slots, so playback/smoke would pass on a mod that does not exist. Preflight also rebuilds vstool itself when its sources are newer than the binary (the stale-builder guard; conditional, not unconditional, because of this host's MSBuild SIGKILL pathology) | ~7s |
 | 2. playback diff | Butterscotch fork input-playback of `tools/verify/playback_suite.json` on **both** original and rebuilt in parallel | ~10s |
 | 3. smoke | `gmrunner --smoke` 661-room tour on the rebuilt data.win (backgrounded, parallel with stage 2) | ~4-5 min |
 | 4. oracle (opt-in) | `--oracle`: boots the rebuilt data.win on the official 2023.6-generation runner for 20s — **informational, non-blocking** | +20s |
