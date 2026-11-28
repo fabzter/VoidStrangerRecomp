@@ -227,6 +227,18 @@ Tamper test: introduce a deliberate one-line GML behavior change (e.g. invert a 
 
 ---
 
+## Update 2026-11-27 (post-planning): oracle breakthrough upgrades verification
+
+Spike 4 (moderngm-test) proved Void Stranger boots fully in-game on the 2023.6-generation
+official runner (DELTARUNE's) — the whole-game oracle spike 3 couldn't achieve on 2023.4.
+Consequence for Task 7: in addition to original-vs-rebuilt on Butterscotch, the rebuilt
+data.win can ALSO be played back on the official-runner oracle, giving a second independent
+runner reference. Tier B/C fidelity comparisons in Phase 4 gain a real deterministic-ish
+baseline (visual checkpoints vs oracle captures). Task 7's differential.sh gains one
+additional optional stage: oracle playback comparison — implementer should wire it as a
+non-blocking informational stage (oracle input injection mechanism is unproven; the stage
+may initially be manual-capture comparison).
+
 ## Self-Review Notes (completed 2026-11-27)
 
 - Spec coverage: Phase 1 ✓ (Tasks 3-4), Phase 2 M0 ✓ (Task 2), rebuild ✓ (Task 5), verification ✓ (Task 7), enrichment/modding groundwork ✓ (Task 6, part of Phase 5 but zero-cost here since compile-verify infrastructure exists). Save-compat and Phase 3-4 explicitly deferred to later plans.
