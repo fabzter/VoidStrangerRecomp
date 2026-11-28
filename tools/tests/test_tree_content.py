@@ -5,9 +5,9 @@ The layout test (test_tree_layout.py) verifies structure and counts; this test
 verifies the bytes and metadata contracts of docs/tree-format.md §1:
 
   (a) gml   — every tree/gml/<entry>.gml byte-identical to its
-              decompiled/code/CodeEntries/ source (§1.1, pre-enrichment
-              baseline; Task 6 retargets this check through the enrichment
-              reverse map per Ledger Ruling 2)
+              decompiled/code/CodeEntries/ source, or — after Task 6
+              enrichment — reverse-enrichable to byte-identical through
+              tree/gml/_enrichment.json (§1.1 + Ledger Ruling 2)
   (b) sprites — meta.json targetX/Y (and per-frame TPAG rects) match the
               TPAG extraction metadata for a deterministic sample of 20
               sprites including multi-frame and non-uniform-target ones;
@@ -92,27 +92,72 @@ def main():
         return 2
 
     # ------------------------------------------------------------------
-    # (a) GML byte-identity — full corpus
+    # (a) GML byte-identity — full corpus, through the enrichment reverse map
+    #     (Ledger Ruling 2 / §1.1: byte-identity applies to the pre-enrichment
+    #     baseline; after Task 6 the canonical store IS enriched GML and
+    #     byte-exact provenance is proven by reverse-enriching through
+    #     tree/gml/_enrichment.json)
     # ------------------------------------------------------------------
     entries_dir = os.path.join(DECOMPILED, "code", "CodeEntries")
     entries = sorted(f for f in os.listdir(entries_dir) if f.endswith(".gml"))
+
+    enrich_map_path = os.path.join(TREE, "gml", "_enrichment.json")
+    enrich_files = {}
+    reverse_fn = None
+    if os.path.isfile(enrich_map_path):
+        try:
+            enrich_files = json.load(open(enrich_map_path)).get("files", {})
+            sys.path.insert(0, os.path.join(REPO, "tools", "treebuilder"))
+            import enrich as _enrich_mod
+            reverse_fn = _enrich_mod.reverse_enrich_bytes
+        except Exception as ex:
+            bad(f"gml: _enrichment.json present but unloadable: {ex}")
+            enrich_files = {}
+
     gml_missing, gml_divergent, gml_verified = [], [], 0
+    gml_enriched_verified, gml_reverse_bad = 0, []
     for entry in entries:
         src = os.path.join(entries_dir, entry)
         dst = os.path.join(TREE, "gml", entry)
         if not os.path.isfile(dst):
             gml_missing.append(entry)
-        elif read_bytes(src) != read_bytes(dst):
-            gml_divergent.append(entry)
+            continue
+        tree_bytes = read_bytes(dst)
+        if read_bytes(src) == tree_bytes:
+            if entry in enrich_files:
+                # enriched per the map yet byte-identical to extraction —
+                # the reverse map claims edits that are not there
+                gml_reverse_bad.append(entry + " (in reverse map but byte-identical)")
+            else:
+                gml_verified += 1
+            continue
+        # divergent bytes: legal ONLY via the enrichment reverse map
+        if entry in enrich_files and reverse_fn is not None:
+            try:
+                restored = reverse_fn(tree_bytes, enrich_files[entry])
+            except Exception as ex:
+                gml_reverse_bad.append(f"{entry} (reverse-enrich error: {ex})")
+                continue
+            if restored == read_bytes(src):
+                gml_enriched_verified += 1
+            else:
+                gml_reverse_bad.append(entry + " (reverse-enriched bytes != extraction)")
         else:
-            gml_verified += 1
+            gml_divergent.append(entry)
     if gml_missing:
         bad(f"gml: {len(gml_missing)} entries missing from tree (first: {gml_missing[0]})")
     if gml_divergent:
-        bad(f"gml: {len(gml_divergent)} entries not byte-identical to extraction "
-            f"(first: {gml_divergent[0]}) — §1.1 violated: tree gml must be exact decompiled text")
-    if not gml_missing and not gml_divergent:
-        ok(f"gml byte-identity verified for all {gml_verified} entries")
+        bad(f"gml: {len(gml_divergent)} entries neither byte-identical nor covered by the "
+            f"enrichment reverse map (first: {gml_divergent[0]}) — §1.1 violated")
+    if gml_reverse_bad:
+        bad(f"gml: {len(gml_reverse_bad)} entries fail reverse-enrichment against the extraction "
+            f"(first: {gml_reverse_bad[0]}) — the enrichment reverse map is not byte-exact")
+    if not gml_missing and not gml_divergent and not gml_reverse_bad:
+        if enrich_files:
+            ok(f"gml provenance verified for all entries: {gml_verified} byte-identical (unenriched), "
+               f"{gml_enriched_verified} reverse-enriched byte-exact through _enrichment.json")
+        else:
+            ok(f"gml byte-identity verified for all {gml_verified} entries (pre-enrichment baseline)")
 
     # ------------------------------------------------------------------
     # (b) sprites — meta.json TPAG fidelity for the FULL corpus (byte-exact
