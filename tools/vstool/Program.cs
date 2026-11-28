@@ -24,6 +24,7 @@ namespace vstool
                 return command switch
                 {
                     "compile-check" => CompileHarness.Run(rest),
+                    "rebuild" => RebuildCommand.Run(rest),
                     "help" or "--help" or "-h" => Help(),
                     _ => Unknown(command),
                 };
@@ -70,6 +71,20 @@ usage:
 
     Progress is journaled to <outdir>/compile-progress.ndjson so partial
     results survive unexpected termination.
+
+  vstool rebuild <donor data.win> <outdir> [--limit N] [--strategy batch|per-entry] [--no-recompile]
+
+    Milestone-0 donor round-trip: load donor, recompile every ROOT code entry
+    from its own decompilation (no edits), write <outdir>/data.win plus copied
+    audiogroup/csv companions. Entries that fail keep donor bytecode
+    (""bytecode-pinned""); details in <outdir>/rebuild-report.json.
+
+    options:
+      --limit N       only recompile the first N root entries
+      --strategy      'per-entry' (default): canonical UTMT pattern, one
+                      CompileGroup reused across single-entry compiles
+                      'batch': compile all entries in one CompileGroup
+      --no-recompile  pure load+save round trip (isolates IO fidelity)
 
   vstool help
 

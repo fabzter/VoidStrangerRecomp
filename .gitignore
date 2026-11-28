@@ -1,6 +1,10 @@
 original/
 decompiled/
 spikes/
+# worktree symlinks (symlinks are files to git; dir patterns do not match them)
+original
+decompiled
+spikes
 tree/
 out/
 .worktrees/
