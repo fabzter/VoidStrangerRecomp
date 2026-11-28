@@ -1,0 +1,258 @@
+#!/usr/bin/env bash
+# differential.sh — the Void Stranger rebuild regression gate.
+#
+# ONE command proving that tree/ rebuilds into a data.win behaviorally
+# identical to the original donor:
+#
+#   tools/verify/differential.sh
+#
+# Stages:
+#   1. rebuild       vstool rebuild --tree tree/ --donor original/data.win
+#   2. playback diff Butterscotch fork input-playback of tools/verify/playback_suite.json
+#                    on BOTH original and rebuilt; compares room sequence, errors,
+#                    completion, per-room frame counts, end-of-suite full-state
+#                    dumps, and the save-write-verify cycle (save.vs INI structure
+#                    + cross-run byte comparison with the volatile wall-clock
+#                    playtime cell masked)
+#   3. smoke         gmrunner --smoke on the rebuilt data.win (661-room tour,
+#                    must report 0 errors / 0 unimplemented / 0 crashes)
+#   4. oracle        OPTIONAL, non-blocking, informational: boots the rebuilt
+#                    data.win on the official 2023.6-generation runner
+#                    (spikes/moderngm-test) — input injection on the oracle is
+#                    unproven, so this stage never affects the verdict
+#
+# Exit 0 = PASS (no divergence), 1 = FAIL (behavioral divergence, diff summary
+# printed), 2 = environment/harness error.
+#
+# All artifacts land in out/verify/<timestamp>/ — nothing is deleted.
+
+set -euo pipefail
+
+REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+TREE="$REPO/tree"
+DONOR="$REPO/original/data.win"
+OUTROOT="$REPO/out/verify"
+SUITE="$REPO/tools/verify/playback_suite.json"
+SKIP_SMOKE=0
+SKIP_PLAYBACK=0
+ORACLE=0
+STAMP="$(date +%Y%m%d-%H%M%S)"
+
+usage() {
+    cat <<EOF
+usage: tools/verify/differential.sh [options]
+
+options:
+  --tree DIR        canonical tree (default: tree/)
+  --donor FILE      donor data.win (default: original/data.win)
+  --suite FILE      playback suite (default: tools/verify/playback_suite.json)
+  --out DIR         artifact root (default: out/verify)
+  --skip-smoke      skip the 661-room gmrunner smoke tour (fast iteration)
+  --skip-playback   skip the butterscotch playback comparison
+  --oracle          also run the non-blocking informational official-runner
+                    oracle boot (opens a game window briefly)
+  -h, --help        this help
+
+exit: 0 PASS, 1 behavioral divergence, 2 harness error
+EOF
+}
+
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --tree) TREE="$2"; shift 2 ;;
+        --donor) DONOR="$2"; shift 2 ;;
+        --suite) SUITE="$2"; shift 2 ;;
+        --out) OUTROOT="$2"; shift 2 ;;
+        --skip-smoke) SKIP_SMOKE=1; shift ;;
+        --skip-playback) SKIP_PLAYBACK=1; shift ;;
+        --oracle) ORACLE=1; shift ;;
+        -h|--help) usage; exit 0 ;;
+        *) echo "error: unknown option $1" >&2; usage >&2; exit 2 ;;
+    esac
+done
+
+VSTOOL="$REPO/tools/vstool/bin/Debug/net10.0/vstool"
+GMRUNNER="$REPO/spikes/gmrunner/build/gmrunner"
+OUT="$OUTROOT/$STAMP"
+mkdir -p "$OUT"
+OUT="$(cd "$OUT" && pwd)"   # absolute — playback dumps depend on it
+LATEST="$OUTROOT/latest"
+ln -sfn "$OUT" "$LATEST"
+
+stage_log() { echo "[$(date +%H:%M:%S)] $*" | tee -a "$OUT/gate.log"; }
+SMOKE_PID=""
+fail_hard() {
+    stage_log "HARNESS ERROR: $*"
+    echo "HARNESS ERROR: $*" >&2
+    # never orphan a background smoke tour
+    [ -n "$SMOKE_PID" ] && kill "$SMOKE_PID" 2>/dev/null || true
+    exit 2
+}
+
+stage_log "differential gate — artifacts: $OUT"
+
+# ---------- preflight ----------
+[ -d "$TREE" ] || fail_hard "tree dir missing: $TREE"
+[ -f "$DONOR" ] || fail_hard "donor missing: $DONOR"
+[ -f "$SUITE" ] || fail_hard "playback suite missing: $SUITE"
+if [ ! -x "$VSTOOL" ]; then
+    stage_log "vstool binary missing — building (dotnet build --no-restore)"
+    (cd "$REPO/tools/vstool" && dotnet build --no-restore -v q > "$OUT/vstool-build.log" 2>&1) \
+        || fail_hard "vstool build failed (see $OUT/vstool-build.log)"
+fi
+[ -x "$VSTOOL" ] || fail_hard "vstool binary missing after build attempt: $VSTOOL"
+if [ "$SKIP_SMOKE" = 0 ] && [ ! -x "$GMRUNNER" ]; then
+    fail_hard "gmrunner binary missing: $GMRUNNER (use --skip-smoke to bypass)"
+fi
+
+START=$(date +%s)
+VERDICT=PASS
+SUMMARY=""
+
+# ---------- stage 1: rebuild ----------
+stage_log "stage 1/3: rebuild tree/ -> data.win"
+T0=$(date +%s)
+mkdir -p "$OUT/rebuilt"
+if "$VSTOOL" rebuild --tree "$TREE" --donor "$DONOR" --out "$OUT/rebuilt" \
+        > "$OUT/rebuild.log" 2>&1; then
+    stage_log "  rebuild OK ($(($(date +%s) - T0))s) — report: $OUT/rebuilt/rebuild-report.json"
+else
+    stage_log "  REBUILD FAILED (see $OUT/rebuild.log)"
+    echo ""
+    echo "=== VERDICT: FAIL (rebuild stage) ==="
+    tail -20 "$OUT/rebuild.log" >&2 || true
+    exit 1
+fi
+[ -f "$OUT/rebuilt/data.win" ] || fail_hard "rebuild produced no data.win"
+
+# ---------- stage 2+3 in parallel: playback diff & smoke ----------
+PB_RC=0
+SMOKE_RC=0
+
+if [ "$SKIP_SMOKE" = 0 ]; then
+    stage_log "stage 3/3: gmrunner --smoke 661-room tour on rebuilt (background, in parallel with playback)"
+    (
+        mkdir -p "$OUT/smoke-save"
+        "$GMRUNNER" "$OUT/rebuilt" --smoke --save-dir "$OUT/smoke-save" \
+            > "$OUT/smoke.log" 2>&1
+    ) &
+    SMOKE_PID=$!
+fi
+
+if [ "$SKIP_PLAYBACK" = 0 ]; then
+    stage_log "stage 2/3: butterscotch playback comparison original-vs-rebuilt"
+    T0=$(date +%s)
+    set +e
+    python3 "$REPO/tools/verify/playback_diff.py" \
+        --original "$(dirname "$DONOR")" \
+        --rebuilt "$OUT/rebuilt" \
+        --suite "$SUITE" \
+        --out "$OUT/playback" \
+        > "$OUT/playback-console.log" 2>&1
+    PB_RC=$?
+    set -e
+    stage_log "  playback comparison done in $(($(date +%s) - T0))s, rc=$PB_RC"
+    cat "$OUT/playback-console.log"
+    if [ "$PB_RC" = 2 ]; then
+        fail_hard "playback harness error (see $OUT/playback-console.log)"
+    fi
+    if [ "$PB_RC" != 0 ]; then
+        VERDICT=FAIL
+        SUMMARY="${SUMMARY}PLAYBACK DIVERGENCE — see $OUT/playback/playback-diff-result.json
+"
+    fi
+else
+    stage_log "stage 2/3: playback comparison SKIPPED (--skip-playback)"
+fi
+
+# ---------- collect smoke ----------
+if [ "$SKIP_SMOKE" = 0 ]; then
+    stage_log "waiting for gmrunner smoke tour ..."
+    T0=$(date +%s)
+    set +e
+    wait "$SMOKE_PID"
+    SMOKE_RC=$?
+    set -e
+    stage_log "  smoke done in $(($(date +%s) - T0))s, rc=$SMOKE_RC"
+    # parse the summary block
+    if grep -q "^==== smoke test:" "$OUT/smoke.log"; then
+        SMOKE_RESULT="$(grep -A3 '^==== smoke test:' "$OUT/smoke.log" | grep '^Result:' || true)"
+        stage_log "  $SMOKE_RESULT"
+        echo "$SMOKE_RESULT"
+        if [ "$SMOKE_RC" != 0 ] || echo "$SMOKE_RESULT" | grep -qvE '^Result:[[:space:]]+0 distinct errors, 0 rooms with errors, 0 runner crashes, 0 unimplemented'; then
+            VERDICT=FAIL
+            SUMMARY="${SUMMARY}SMOKE DIVERGENCE — $SMOKE_RESULT (see $OUT/smoke.log)
+"
+        fi
+    else
+        VERDICT=FAIL
+        SUMMARY="${SUMMARY}SMOKE INCOMPLETE — no summary block in $OUT/smoke.log (crash or runner failure, rc=$SMOKE_RC)
+"
+    fi
+fi
+
+# ---------- stage 4 (optional): official-runner oracle, informational only ----------
+if [ "$ORACLE" = 1 ]; then
+    stage_log "stage 4: oracle boot on official 2023.6 runner (informational, non-blocking)"
+    ORACLE_APP="$REPO/spikes/moderngm-test/dr2test.app/Contents/MacOS/Mac_Runner"
+    if [ -x "$ORACLE_APP" ]; then
+        ORACLE_GAME="$OUT/oracle-game"
+        mkdir -p "$ORACLE_GAME"
+        cp "$OUT/rebuilt/data.win" "$ORACLE_GAME/"
+        for f in audiogroup1.dat audiogroup2.dat voidstranger_data.csv; do
+            [ -f "$OUT/rebuilt/$f" ] && cp "$OUT/rebuilt/$f" "$ORACLE_GAME/" || true
+        done
+        # options.ini ships with the donor, not the rebuild output
+        [ -f "$(dirname "$DONOR")/options.ini" ] && cp "$(dirname "$DONOR")/options.ini" "$ORACLE_GAME/" || true
+        set +e
+        (cd "$ORACLE_GAME" && "$ORACLE_APP" -game "$ORACLE_GAME/data.win" \
+            > "$OUT/oracle.log" 2>&1) &
+        ORACLE_PID=$!
+        sleep 20
+        if kill -0 "$ORACLE_PID" 2>/dev/null; then
+            stage_log "  oracle process alive 20s after boot (did not crash) — informational PASS"
+            echo "oracle: booted rebuilt data.win without crashing (20s); log $OUT/oracle.log" \
+                > "$OUT/oracle-result.txt"
+        else
+            wait "$ORACLE_PID"
+            ORC_RC=$?
+            stage_log "  oracle exited within 20s (rc=$ORC_RC) — inspect $OUT/oracle.log"
+            echo "oracle: exited early rc=$ORC_RC — inspect $OUT/oracle.log" > "$OUT/oracle-result.txt"
+        fi
+        # NOTE: ORACLE_PID is the subshell; the actual Mac_Runner is its child.
+        # Kill the runner itself or it leaks as an orphaned game window.
+        ORC_CHILDREN="$(pgrep -f "Mac_Runner -game $ORACLE_GAME/data.win" 2>/dev/null || true)"
+        kill "$ORACLE_PID" 2>/dev/null || true
+        for op in $ORC_CHILDREN; do kill "$op" 2>/dev/null || true; done
+        sleep 1
+        ORC_STILL="$(pgrep -f "Mac_Runner -game $ORACLE_GAME/data.win" 2>/dev/null || true)"
+        for op in $ORC_STILL; do kill -9 "$op" 2>/dev/null || true; done
+        wait "$ORACLE_PID" 2>/dev/null || true
+        set -e
+    else
+        stage_log "  oracle runner missing ($ORACLE_APP) — skipped"
+        echo "oracle: runner not available" > "$OUT/oracle-result.txt"
+    fi
+fi
+
+# ---------- verdict ----------
+ELAPSED=$(($(date +%s) - START))
+{
+    echo "verdict: $VERDICT"
+    echo "elapsed: ${ELAPSED}s"
+    echo "artifacts: $OUT"
+    [ -n "$SUMMARY" ] && printf 'divergences:\n%s' "$SUMMARY"
+} > "$OUT/verdict.txt"
+
+echo ""
+echo "=== VERDICT: $VERDICT (${ELAPSED}s) ==="
+if [ -n "$SUMMARY" ]; then
+    printf '%s' "$SUMMARY"
+fi
+echo "artifacts: $OUT"
+
+if [ "$VERDICT" = PASS ]; then
+    exit 0
+else
+    exit 1
+fi

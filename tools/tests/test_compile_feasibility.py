@@ -212,7 +212,7 @@ def parse_log(log_path):
 # (verified 2026-11-27: the ONLY diff across byte-divergent yet logically
 # identical runs; input playback injects per-frame keys, but real-time clock
 # reads are inherently non-reproducible).
-WALL_CLOCK_VARS = {"rcds_ms", "str_msecs"}
+WALL_CLOCK_VARS = {"rcds_ms", "str_msecs", "str_secs", "str_mins", "str_hours"}
 
 
 def normalize_dump(dump):
