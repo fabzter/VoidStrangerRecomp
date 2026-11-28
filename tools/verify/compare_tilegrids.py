@@ -199,7 +199,7 @@ def main():
             evidence.append("note: extra tilesets in compiled (ignored): %s" % extra_ts[:5])
 
     verdict = "PASS" if (rooms_exact == rooms_compared and not failures
-                         and not ts_failures) else "FAIL"
+                         and not ts_failures and sections_exact) else "FAIL"
 
     doc = {
         "verdict": verdict,
@@ -208,8 +208,16 @@ def main():
         "rooms_total": len(og_rooms),
         "tile_layers_exact": layer_exact,
         "tile_layers_total": layer_total,
+        "instance_layers_exact": inst_layer_exact,
+        "instance_layers_total": inst_layer_total,
+        "instances_exact": inst_exact,
+        "instances_total": inst_total,
+        "background_layers_exact": bg_layer_exact,
+        "background_layers_total": bg_layer_total,
         "missing_rooms": missing,
         "room_mismatches": room_mismatches[:20],
+        "instance_mismatches": inst_mismatches[:20],
+        "background_mismatches": bg_mismatches[:20],
         "tileset_failures": ts_failures[:20],
         "evidence": evidence,
     }
@@ -225,6 +233,13 @@ def main():
         print("MISSING rooms in compiled: %s" % missing[:5])
     for rm in room_mismatches[:6]:
         print("MISMATCH room %s: %s" % (rm[0], str(rm[1])[:220]))
+    print("instance layers exact/total: %d/%d" % (inst_layer_exact, inst_layer_total))
+    print("instances exact/total: %d/%d" % (inst_exact, inst_total))
+    print("background layers exact/total: %d/%d" % (bg_layer_exact, bg_layer_total))
+    for rm in inst_mismatches[:5]:
+        print("MISMATCH inst room %s: %s" % (rm[0], str(rm[1:])[:220]))
+    for rm in bg_mismatches[:5]:
+        print("MISMATCH bg room %s: %s" % (rm[0], str(rm[1:])[:220]))
     if args.tilesets:
         print("tileset metadata failures: %d" % len(ts_failures))
         for t in ts_failures[:6]:
