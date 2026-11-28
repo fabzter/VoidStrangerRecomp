@@ -169,7 +169,12 @@ def parse_log(log_path):
             m = loaded_re.search(line)
             if m:
                 initial_room = (current_frame, m.group(1))
-            continue
+                continue
+            # No "fall-through skip" here: Error:/Fatal/Warning lines BEFORE
+            # the first room load are real errors — the boot chain (title
+            # sequence, save-load init, first room construction) is the
+            # highest-blast-radius phase of the run. The old `continue` here
+            # silently dropped every boot-phase error from the comparison.
         if line.startswith("Error:") or line.startswith("Fatal"):
             errors.append(line.strip())
         elif line.startswith("Warning:"):
