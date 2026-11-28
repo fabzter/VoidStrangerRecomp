@@ -585,6 +585,79 @@ def main():
             "provenance — Ruling 2 broken (no failure raised)")
 
     # ------------------------------------------------------------------
+    # (i) C3 regression — the build/refresh enrichment deadlock is gone.
+    #
+    # Scenario that deadlocked before the fix: build the tree, enrich it,
+    # then refresh the tree (build.py --force). The rebuild re-hardlinks
+    # PRISTINE gml but used to leave the stale _enrichment.json in place;
+    # the next enrich.py run computes fresh substitutions for files the
+    # stale map already covers, and the re-anchoring guard hard-refuses —
+    # with a remedy message ("rebuild the tree pristine and re-enrich")
+    # describing the exact sequence that just failed. Undiscoverable.
+    # Fixed behavior: build.py deletes gml/_enrichment.json whenever it
+    # rewrites gml pristine; the refresh-then-re-enrich cycle must run
+    # clean end to end.
+    # ------------------------------------------------------------------
+    import subprocess as _sp
+    build_py = os.path.join(REPO, "tools", "treebuilder", "build.py")
+    c3_tree = os.path.join(scratch, "c3-tree")
+    probe_entry = "gml_Object_obj_player_Step_0.gml"
+
+    c3b1 = _sp.run([sys.executable, build_py, "--tree", c3_tree], capture_output=True, text=True, timeout=300)
+    if c3b1.returncode != 0:
+        bad(f"C3: initial scratch build failed: {c3b1.stderr[-200:]}")
+    else:
+        c3_gml = os.path.join(c3_tree, "gml")
+        # enrich round 1 — produces a real map covering real files
+        c3e1 = _sp.run([sys.executable, ENRICH, "--gml", c3_gml], capture_output=True, text=True, timeout=600)
+        if c3e1.returncode != 0:
+            bad(f"C3: round-1 enrichment failed: {c3e1.stderr[-200:]}")
+        else:
+            ok("C3: round-1 enrichment of the scratch tree completed")
+        if not os.path.isfile(os.path.join(c3_gml, "_enrichment.json")):
+            bad("C3: round-1 enrichment wrote no _enrichment.json — scenario premise broken")
+        pre_refresh_enriched = open(os.path.join(c3_gml, probe_entry), "rb").read()
+        pristine_probe = open(os.path.join(ENTRIES, probe_entry), "rb").read()
+        if pre_refresh_enriched == pristine_probe:
+            bad("C3: probe file byte-identical after enrichment — enrichment did nothing, premise broken")
+
+        # the refresh — this is where the stale map used to survive
+        c3b2 = _sp.run([sys.executable, build_py, "--tree", c3_tree, "--force"], capture_output=True, text=True, timeout=300)
+        if c3b2.returncode != 0:
+            bad(f"C3: --force rebuild failed: {c3b2.stderr[-200:]}")
+        else:
+            if os.path.isfile(os.path.join(c3_gml, "_enrichment.json")):
+                bad("C3 REGRESSION: _enrichment.json SURVIVED build.py --force — the stale map "
+                    "deadlocks the next enrichment (re-anchoring refusal on freshly computed subs)")
+            else:
+                ok("C3: build.py --force removed the stale _enrichment.json")
+            refreshed = open(os.path.join(c3_gml, probe_entry), "rb").read()
+            if refreshed == pristine_probe:
+                ok("C3: gml rewritten pristine by the refresh (probe byte-identical to extraction)")
+            else:
+                bad("C3: probe file NOT pristine after --force refresh — scenario premise broken")
+
+            # enrich round 2 — MUST NOT deadlock. Before the fix this hard-refused
+            # with the re-anchoring error; the deadlock cycle is the bug.
+            c3e2 = _sp.run([sys.executable, ENRICH, "--gml", c3_gml], capture_output=True, text=True, timeout=600)
+            if c3e2.returncode != 0:
+                bad(f"C3 REGRESSION: re-enrichment after tree refresh FAILED — the deadlock persists: "
+                    f"{(c3e2.stderr or c3e2.stdout)[-250:]}")
+            elif "anchor" in (c3e2.stderr + c3e2.stdout).lower() and "refused" in (c3e2.stderr + c3e2.stdout).lower():
+                bad("C3 REGRESSION: re-enrichment hit the re-anchoring refusal — the deadlock persists")
+            else:
+                ok("C3: re-enrichment after tree refresh succeeds — no deadlock")
+                re_enriched = open(os.path.join(c3_gml, probe_entry), "rb").read()
+                if b"pstate.hit" in re_enriched:
+                    ok("C3: re-enrichment reproduced the enrichment (pstate.hit present in obj_player_Step_0)")
+                else:
+                    bad("C3: re-enrichment ran but pstate.hit missing in obj_player_Step_0 — output incomplete")
+                if os.path.isfile(os.path.join(c3_gml, "_enrichment.json")):
+                    ok("C3: fresh _enrichment.json written by the re-enrichment")
+                else:
+                    bad("C3: no _enrichment.json after re-enrichment — provenance missing")
+
+    # ------------------------------------------------------------------
     # self-contamination check: the REAL tree must be byte-identical now
     # ------------------------------------------------------------------
     for probe, sha in real_tree_sha_pre.items():

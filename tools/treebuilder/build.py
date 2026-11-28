@@ -414,6 +414,20 @@ def main():
     n_gml = build_gml(tree)
     print(f"gml: {n_gml} entries (byte-identical hardlink/copy)")
 
+    # gml/ has just been rewritten PRISTINE — any enrichment reverse map left
+    # over now describes files that no longer exist (their pre-enrichment
+    # bytes were replaced by pristine hardlinks). Keeping it deadlocks the
+    # next enrich.py run: fresh substitutions are computed for files the
+    # stale map already covers, and the re-anchoring guard hard-refuses with
+    # a remedy message ("rebuild the tree pristine and re-enrich") that
+    # describes the exact sequence that just failed. A map describing
+    # nonexistent files is wrong to keep — delete it. Re-enrichment after a
+    # tree refresh is the documented workflow (enrich.py rewrites the map).
+    enrichment_map = os.path.join(tree, "gml", "_enrichment.json")
+    if os.path.isfile(enrichment_map):
+        os.remove(enrichment_map)
+        print("gml/_enrichment.json removed — gml rewritten pristine; re-run "
+              "tools/treebuilder/enrich.py to re-enrich")
     n_rooms = build_rooms(tree)
     print(f"rooms: {n_rooms} rooms (byte-identical passthrough)")
 
