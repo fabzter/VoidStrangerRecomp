@@ -131,6 +131,31 @@ namespace vstool
             foreach (string file in Directory.GetFiles(gmlDir, "*.gml"))
                 treeGml[Path.GetFileNameWithoutExtension(file)] = file;
 
+            // Enum preamble (phase-3 enum canonicalization): the canonical enum
+            // declarations live in exactly one tree file,
+            // tree/gml/gml_GlobalScript_enum_decls.gml, which has NO data.win code
+            // entry (enums are compile-time constants; bytecode never contains
+            // them). GMS2 scopes enums project-wide; UndertaleModLib compiles each
+            // entry in its own unit, so the declarations must be PREPENDED to every
+            // entry's source at queue time. This is semantics-exact, not a hack:
+            // enum declarations compile to nothing, and the 2026-11-28 compile
+            // probe proved byte-identical decompiled output between the inline-decls
+            // baseline and preamble-injected stripped sources — while stripped
+            // sources WITHOUT the preamble compile SILENTLY WRONG (undeclared
+            // qualified enum references become variable-chain reads, corrupting
+            // behavior with a green-looking compile; only the differential gate
+            // would catch it). The file is absent in pre-canonicalization trees —
+            // no preamble then, inline per-file declarations carry compilation as
+            // they always have.
+            const string EnumDeclsStem = "gml_GlobalScript_enum_decls";
+            string enumPreamble = "";
+            if (treeGml.TryGetValue(EnumDeclsStem, out string? enumDeclsPath))
+            {
+                enumPreamble = File.ReadAllText(enumDeclsPath) + "\n";
+                Console.Error.WriteLine($"rebuild: enum preamble loaded from tree/gml/{EnumDeclsStem}.gml " +
+                    $"({enumPreamble.Length} chars — prepended to every compiled entry, emulating GMS2 project-wide enum scope)");
+            }
+
             var pinned = new List<(string entry, string error)>();
             int recompiled = 0;
             int treeSourced = 0;
@@ -167,7 +192,12 @@ namespace vstool
                     }
                     missingError = null;
                     treeSourced++;
-                    return File.ReadAllText(path);
+                    // Prepend the enum preamble (see above) — the stripped tree
+                    // sources reference enum members that only exist in the
+                    // canonical declarations file. Enum decls compile to nothing,
+                    // so this never changes correct bytecode; without it, undeclared
+                    // enum references compile silently wrong.
+                    return enumPreamble + File.ReadAllText(path);
                 }
 
                 if (options.Strategy == "batch")
@@ -185,8 +215,11 @@ namespace vstool
             }
 
             // tree gml files with no matching root entry — informational.
+            // The canonical enum declarations file is NOT unmapped: it is consumed
+            // as the compile preamble above (it has no code entry BY DESIGN — enums
+            // are compile-time constants).
             var entryNames = new HashSet<string>(data.Code.Cast<UndertaleCode>().Select(EntryName), StringComparer.Ordinal);
-            var unmappedGml = treeGml.Keys.Where(k => !entryNames.Contains(k)).OrderBy(k => k).ToList();
+            var unmappedGml = treeGml.Keys.Where(k => !entryNames.Contains(k) && k != EnumDeclsStem).OrderBy(k => k).ToList();
 
             // ---------------------------------------------------------------
             // Phase C: write data.win

@@ -97,16 +97,37 @@ def main():
     #     baseline; after Task 6 the canonical store IS enriched GML and
     #     byte-exact provenance is proven by reverse-enriching through
     #     tree/gml/_enrichment.json)
+    #
+    #     Phase-3 enum canonicalization addendum (2026-11-28): the canon pass
+    #     STRIPS inline enum declarations and REWRITES UnknownEnum.Value_N
+    #     references in 466 files — transforms the enrichment reverse map
+    #     cannot represent (stripped declaration blocks destroy positional
+    #     information irreversibly, and canon edits shift every downstream
+    #     reverse-map offset). For files recorded in the enum_canon
+    #     provenance section, extraction-anchored reverse verification is
+    #     therefore IMPOSSIBLE BY CONSTRUCTION. Their integrity is verified
+    #     instead through the enum_canon sha256_post anchors (the tree bytes
+    #     must be exactly what the deterministic transform wrote — a
+    #     tamper/drift regression anchor) plus the corpus invariants of
+    #     test_enum_canon_corpus.py. Semantic correctness of the transform
+    #     is proven by the data.win differential gate, not by byte provenance.
+    #     Files OUTSIDE the canon provenance keep full extraction-anchored
+    #     verification, unchanged — non-enum content is untouched by the
+    #     canon pass (proven by the untouched-byte-identity check inside the
+    #     apply pass itself).
     # ------------------------------------------------------------------
     entries_dir = os.path.join(DECOMPILED, "code", "CodeEntries")
     entries = sorted(f for f in os.listdir(entries_dir) if f.endswith(".gml"))
 
     enrich_map_path = os.path.join(TREE, "gml", "_enrichment.json")
     enrich_files = {}
+    canon_files = {}
     reverse_fn = None
     if os.path.isfile(enrich_map_path):
         try:
-            enrich_files = json.load(open(enrich_map_path)).get("files", {})
+            _emap = json.load(open(enrich_map_path))
+            enrich_files = _emap.get("files", {})
+            canon_files = (_emap.get("enum_canon") or {}).get("files", {})
             sys.path.insert(0, os.path.join(REPO, "tools", "treebuilder"))
             import enrich as _enrich_mod
             reverse_fn = _enrich_mod.reverse_enrich_bytes
@@ -116,6 +137,7 @@ def main():
 
     gml_missing, gml_divergent, gml_verified = [], [], 0
     gml_enriched_verified, gml_reverse_bad = 0, []
+    gml_canon_verified, gml_canon_bad = 0, []
     for entry in entries:
         src = os.path.join(entries_dir, entry)
         dst = os.path.join(TREE, "gml", entry)
@@ -123,6 +145,18 @@ def main():
             gml_missing.append(entry)
             continue
         tree_bytes = read_bytes(dst)
+        if entry in canon_files:
+            # enum-canonicalized file: extraction-anchored reverse verification
+            # is impossible by construction (see the addendum above). Verify the
+            # sha256_post provenance anchor instead — the tree bytes must be
+            # exactly what the deterministic transform wrote.
+            import hashlib as _hl
+            post = canon_files[entry].get("sha256_post")
+            if post and post == _hl.sha256(tree_bytes).hexdigest():
+                gml_canon_verified += 1
+            else:
+                gml_canon_bad.append(entry + " (drifted from enum_canon sha256_post anchor)")
+            continue
         if read_bytes(src) == tree_bytes:
             if entry in enrich_files:
                 # enriched per the map yet byte-identical to extraction —
@@ -152,8 +186,17 @@ def main():
     if gml_reverse_bad:
         bad(f"gml: {len(gml_reverse_bad)} entries fail reverse-enrichment against the extraction "
             f"(first: {gml_reverse_bad[0]}) — the enrichment reverse map is not byte-exact")
-    if not gml_missing and not gml_divergent and not gml_reverse_bad:
-        if enrich_files:
+    if gml_canon_bad:
+        bad(f"gml: {len(gml_canon_bad)} enum-canonicalized entries drifted from their enum_canon "
+            f"sha256_post anchors (first: {gml_canon_bad[0]}) — tree mutated after the canon pass")
+    if not gml_missing and not gml_divergent and not gml_reverse_bad and not gml_canon_bad:
+        if canon_files:
+            ok(f"gml provenance verified for all entries: {gml_verified} byte-identical (unenriched), "
+               f"{gml_enriched_verified} reverse-enriched byte-exact through _enrichment.json, "
+               f"{gml_canon_verified} enum-canonicalized entries sha256-anchor-verified "
+               "(extraction-anchored reversal impossible by construction for stripped decls — "
+               "see the enum-canonicalization addendum)")
+        elif enrich_files:
             ok(f"gml provenance verified for all entries: {gml_verified} byte-identical (unenriched), "
                f"{gml_enriched_verified} reverse-enriched byte-exact through _enrichment.json")
         else:
