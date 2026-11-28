@@ -349,6 +349,9 @@ def build(outdir=None, scaffold_dir=None, tree_dir=None):
     register_enum_decls(tree_gml, outdir, report)
     register_included_csv(tree_dir, outdir, report)
 
+    import tiles
+    tiles.inject(outdir, report, tree_dir=tree_dir)
+
     import options_mac
     options_mac.write_mac_options(outdir)
 
