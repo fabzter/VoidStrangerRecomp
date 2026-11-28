@@ -57,6 +57,9 @@ EXPECTED_FILES = [
     "project.json",
     "sounds/_groups.json",
     "strings/strings.json",
+    "textdb/voidstranger_data.csv",
+    "textdb/decoded.csv",
+    "extensions/steamworks.json",
 ]
 
 
