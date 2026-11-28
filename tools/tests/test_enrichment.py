@@ -409,6 +409,182 @@ def main():
             bad("obj_menu_Step_0: UnknownEnum.Value uses remain but the declaration was dropped — would not compile")
 
     # ------------------------------------------------------------------
+    # (i) in-process double-run correctness (review fix-round finding 1):
+    # two independent corpora enriched in ONE process — one with
+    # obj_menu_Create_0 padded to shift every offset. Both must classify
+    # identically (types renamed, payloads synthetic); the padded file's
+    # enriched content must be exactly pad + the plain enriched content.
+    # Any cross-run state leakage (caches keyed by object identity) breaks
+    # one of these deterministically.
+    # ------------------------------------------------------------------
+    pad = b"// offset-shift padding for the double-run correctness probe\n"
+    dbl = {}
+    for tag, use_pad in (("plain", False), ("padded", True)):
+        gdir = os.path.join(scratch, "dblrun-" + tag, "gml")
+        os.makedirs(gdir, exist_ok=True)
+        for entry in os.listdir(ENTRIES):
+            if not entry.endswith(".gml"):
+                continue
+            s = os.path.join(ENTRIES, entry)
+            d = os.path.join(gdir, entry)
+            try:
+                os.link(s, d)
+            except OSError:
+                shutil.copyfile(s, d)
+        if use_pad:
+            cpath = os.path.join(gdir, "gml_Object_obj_menu_Create_0.gml")
+            origb = open(cpath, "rb").read()
+            os.remove(cpath)  # replace-write — hardlink safety
+            with open(cpath, "wb") as fh:
+                fh.write(pad + origb)
+        enrich.enrich_tree(gdir, repo_root=REPO)
+        dbl[tag] = open(os.path.join(gdir, "gml_Object_obj_menu_Create_0.gml"), "rb").read()
+
+    plain_txt = dbl["plain"].decode("utf-8")
+    if "menutype.run_script" in plain_txt and "menutype.transfer, UnknownEnum.Value_2" in plain_txt:
+        ok("double-run plain: types renamed, page payloads synthetic in obj_menu_Create_0")
+    else:
+        bad("double-run plain: obj_menu_Create_0 classification wrong "
+            f"(run_script present: {'menutype.run_script' in plain_txt}, "
+            f"payload intact: {'menutype.transfer, UnknownEnum.Value_2' in plain_txt})")
+    if dbl["padded"] == pad + dbl["plain"]:
+        ok("double-run padded: enriched output exactly pad + plain output — "
+           "classification is offset-relative, zero cross-run state leakage")
+    else:
+        bad("double-run padded: padded corpus enriched output diverges from "
+            "pad + plain output — cross-run state leaked into classification")
+
+    # ------------------------------------------------------------------
+    # (j) crash-mid-loop persistence (review fix-round finding 2): if the
+    # pass dies partway, files already rewritten MUST have their
+    # substitutions recorded in _enrichment.json — provenance must never
+    # depend on the loop completing.
+    # ------------------------------------------------------------------
+    crash_gml = os.path.join(scratch, "crashrun", "gml")
+    os.makedirs(crash_gml, exist_ok=True)
+    crash_files = [
+        "gml_Object_obj_boulder_Create_0.gml",
+        "gml_Object_obj_enemy_cm_Step_0.gml",
+        "gml_Object_obj_menu_Step_0.gml",
+        "gml_Object_obj_token_push_Step_0.gml",
+    ]
+    crash_pre = {}
+    for entry in crash_files:
+        s = os.path.join(ENTRIES, entry)
+        d = os.path.join(crash_gml, entry)
+        try:
+            os.link(s, d)
+        except OSError:
+            shutil.copyfile(s, d)
+        crash_pre[entry] = open(d, "rb").read()
+
+    orig_enrich_file = enrich.enrich_file
+    call_count = {"n": 0}
+
+    def exploding_enrich_file(*a, **k):
+        call_count["n"] += 1
+        if call_count["n"] >= 3:
+            raise RuntimeError("simulated mid-loop crash (test)")
+        return orig_enrich_file(*a, **k)
+
+    enrich.enrich_file = exploding_enrich_file
+    crash_raised = False
+    try:
+        enrich.enrich_tree(crash_gml, repo_root=REPO)
+    except RuntimeError:
+        crash_raised = True
+    finally:
+        enrich.enrich_file = orig_enrich_file
+
+    if not crash_raised:
+        bad("crash-simulation: enrich_tree did not propagate the mid-loop crash — test harness broken")
+    crash_map_path = os.path.join(crash_gml, "_enrichment.json")
+    if os.path.isfile(crash_map_path):
+        crash_map = json.load(open(crash_map_path)).get("files", {})
+        written = [e for e in crash_files
+                   if open(os.path.join(crash_gml, e), "rb").read() != crash_pre[e]]
+        unrecorded = [e for e in written if e not in crash_map]
+        if unrecorded:
+            bad(f"crash-persistence: {len(unrecorded)} files rewritten before the crash have NO "
+                f"reverse-map entries — provenance broken on abort: {unrecorded}")
+        else:
+            # and they must reverse byte-exactly
+            rt_bad = []
+            for e in written:
+                cur = open(os.path.join(crash_gml, e), "rb").read()
+                try:
+                    restored = enrich.reverse_enrich_bytes(cur, crash_map[e])
+                except Exception:
+                    rt_bad.append(e)
+                    continue
+                if restored != crash_pre[e]:
+                    rt_bad.append(e)
+            if rt_bad:
+                bad(f"crash-persistence: post-crash reverse-enrichment fails for {rt_bad}")
+            else:
+                ok(f"crash-persistence: map persisted on mid-loop abort; all {len(written)} "
+                   "pre-crash rewrites recorded and reverse byte-exact")
+    else:
+        bad("crash-persistence: _enrichment.json missing after mid-loop crash — "
+            "provenance of pre-crash rewrites lost")
+
+    # ------------------------------------------------------------------
+    # (k) re-anchoring must FAIL LOUD (review fix-round finding 3): a re-run
+    # that computes NEW substitutions for a file already carrying reverse-map
+    # entries must refuse loudly — silently overwriting the entry re-anchors
+    # provenance to enriched bytes and Ruling 2 dies quietly.
+    # ------------------------------------------------------------------
+    reanchor_gml = os.path.join(scratch, "reanchorrun", "gml")
+    os.makedirs(reanchor_gml, exist_ok=True)
+    reanchor_files = [
+        "gml_Object_obj_token_push_Step_0.gml",
+        "gml_Object_obj_boulder_Create_0.gml",
+    ]
+    for entry in reanchor_files:
+        s = os.path.join(ENTRIES, entry)
+        d = os.path.join(reanchor_gml, entry)
+        try:
+            os.link(s, d)
+        except OSError:
+            shutil.copyfile(s, d)
+    enrich.enrich_tree(reanchor_gml, repo_root=REPO)
+
+    # hand-revert one substitution in token_push: the next run would compute a
+    # NEW substitution for a file that already has reverse-map entries
+    tp_path = os.path.join(reanchor_gml, "gml_Object_obj_token_push_Step_0.gml")
+    tp_cur = open(tp_path, "rb").read()
+    assert b"ostate.pushed" in tp_cur
+    tp_reverted = tp_cur.replace(b"ostate.pushed", b"UnknownEnum.Value_10", 1)
+    os.remove(tp_path)  # replace-write
+    with open(tp_path, "wb") as fh:
+        fh.write(tp_reverted)
+
+    reanchor_loud = False
+    reanchor_msg = ""
+    try:
+        enrich.enrich_tree(reanchor_gml, repo_root=REPO)
+    except Exception as ex:
+        reanchor_loud = True
+        reanchor_msg = str(ex)
+    if reanchor_loud:
+        if "anchor" in reanchor_msg.lower() or "reverse-map" in reanchor_msg or "rebuild" in reanchor_msg.lower():
+            ok(f"re-anchoring refused loudly: {reanchor_msg[:90]}")
+        else:
+            bad(f"re-anchoring raised but with uninformative message: {reanchor_msg[:120]}")
+        # and the file must NOT have been rewritten past the refusal:
+        # token_push must still contain the hand-reverted token
+        tp_now = open(tp_path, "rb").read()
+        if b"UnknownEnum.Value_10" in tp_now and b"ostate.pushed" not in tp_now:
+            ok("re-anchoring: refusal happened before any rewrite — file+map stay consistent")
+        else:
+            # the file may legitimately have OTHER rewrites? no — the refuse must
+            # precede the write of this file; other files don't matter here
+            bad("re-anchoring: file was rewritten despite the refusal — provenance inconsistent")
+    else:
+        bad("re-anchoring: re-run with pre-existing map entries silently re-anchored "
+            "provenance — Ruling 2 broken (no failure raised)")
+
+    # ------------------------------------------------------------------
     # self-contamination check: the REAL tree must be byte-identical now
     # ------------------------------------------------------------------
     for probe, sha in real_tree_sha_pre.items():

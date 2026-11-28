@@ -339,7 +339,7 @@ NSTATE_WORD = r"(?:\w+\.)?n_state"
 QUAL_PLAYER_STATE_RE = re.compile(r"obj_player(?:_intro|_add)?\.state")
 
 
-def classify_use(masked, mstart, mend, filename, with_regions):
+def classify_use(masked, mstart, mend, filename, with_regions, pos2_spans=()):
     """Classify one UnknownEnum.Value_N use. Returns (domain, why) or (None, why)."""
     line_start = masked.rfind("\n", 0, mstart) + 1
     line_end = masked.find("\n", mend)
@@ -364,8 +364,7 @@ def classify_use(masked, mstart, mend, filename, with_regions):
 
     # ---- create_menu_page position-2 (obj_menu_Create_0 only) ----
     if filename == "gml_Object_obj_menu_Create_0.gml":
-        spans = menu_position2_spans(masked)
-        if spans and in_any_span(mstart, spans):
+        if pos2_spans and in_any_span(mstart, pos2_spans):
             return "menutype", "create_menu_page element-type position"
 
     # ---- qualified player state ----
@@ -425,16 +424,12 @@ def classify_use(masked, mstart, mend, filename, with_regions):
     return None, "no unambiguous state-shaped operand context"
 
 
-_pos2_cache = {}
-
-
 def menu_position2_spans(masked):
     """Spans (start,end) of position-2 (element-type) elements inside the row
     arrays of create_menu_page(...) calls. Computed over the pre-edit masked
-    text; cached per text object id."""
-    key = id(masked)
-    if key in _pos2_cache:
-        return _pos2_cache[key]
+    text. NOT cached — caching by id() is a use-after-free hazard across
+    in-process runs (review finding: freed string addresses get reused, stale
+    spans computed against different text misclassify menu payloads)."""
     spans = []
     for m in re.finditer(r"\bcreate_menu_page\s*\(", masked):
         i = masked.index("(", m.start())
@@ -458,7 +453,6 @@ def menu_position2_spans(masked):
             elif ch == "}":
                 depth -= 1
             j += 1
-    _pos2_cache[key] = spans
     return spans
 
 
@@ -645,6 +639,10 @@ def enrich_file(text, filename, tables, fam_idents, obj):
     member_values = decl[2] if decl else {}
     with_regions = find_with_regions(masked)
 
+    # position-2 menu spans: computed once per file (never cached across
+    # files or runs) so classification always matches THIS text's offsets
+    pos2_spans = menu_position2_spans(masked) if filename == "gml_Object_obj_menu_Create_0.gml" else ()
+
     value_uses = []
     use_pat = re.compile(r"UnknownEnum\.Value_(\d+)")
     for m in use_pat.finditer(masked):
@@ -658,7 +656,7 @@ def enrich_file(text, filename, tables, fam_idents, obj):
     skipped = 0
 
     for mstart, mend, val in value_uses:
-        domain, why = classify_use(masked, mstart, mend, filename, with_regions)
+        domain, why = classify_use(masked, mstart, mend, filename, with_regions, pos2_spans)
         if domain is None:
             skipped += 1
             continue
@@ -866,37 +864,74 @@ def enrich_tree(gml_dir, repo_root=REPO):
         "files": {},
     }
 
-    for fname, (path, raw, text) in per_file.items():
-        obj = object_family(fname)
-        new_text, subs, fstats = enrich_file(text, fname, tables, fam_idents, obj)
-        if not subs:
-            continue
-        new_bytes = new_text.encode("utf-8")
-        if new_bytes == raw:
-            continue
-        replace_write_bytes(path, new_bytes)
-        # hardlink guard: a rewritten file MUST NOT share inodes any more
-        st = os.stat(path)
-        if st.st_nlink != 1:
-            raise RuntimeError(f"hardlink guard: {fname} still has nlink={st.st_nlink} after rewrite — "
-                               "in-place corruption risk, aborting")
-        reverse_map["files"][fname] = {
-            "pre_sha256": sha256(raw),
-            "subs": subs,
-        }
-        stats["files_touched"] += 1
-        stats["total_substitutions"] += len(subs)
-        stats["enum_classified"] += fstats["classified"]
-        stats["enum_skipped"] += fstats["skipped"]
-        stats["asset_renames"] += fstats["assets"]
-        stats["files"][fname] = fstats
-
-    if reverse_map["files"]:
+    def write_reverse_map():
+        """Persist the reverse map if non-empty and changed. Factored out so
+        the write loop can guarantee persistence in a finally-block: provenance
+        must survive ANY mid-loop abort (review fix-round finding 2)."""
+        if not reverse_map["files"]:
+            return
         payload = json.dumps(reverse_map, indent=1).encode("utf-8")
         # only rewrite when content changed (idempotent second runs leave the
         # file byte-identical without touching it at all)
         if not os.path.isfile(map_path) or open(map_path, "rb").read() != payload:
             replace_write_bytes(map_path, payload)
+
+    try:
+        for fname, (path, raw, text) in per_file.items():
+            obj = object_family(fname)
+            new_text, subs, fstats = enrich_file(text, fname, tables, fam_idents, obj)
+            if not subs:
+                continue
+            new_bytes = new_text.encode("utf-8")
+            if new_bytes == raw:
+                continue
+
+            # Re-anchoring guard (review fix-round finding 3): a file that
+            # already carries reverse-map entries must never be substituted
+            # again — the new subs would be relative to ENRICHED input while
+            # the map claims pre-enrichment provenance, silently re-anchoring
+            # Ruling 2's chain. Composition is unsound (edit positions interact
+            # across rounds), so the only correct answers are refuse or rebase.
+            # We refuse loudly BEFORE touching the file, keeping file+map
+            # consistent, and tell the operator how to rebase (rebuild the
+            # pristine tree, then re-enrich).
+            existing = reverse_map["files"].get(fname)
+            if existing and existing.get("subs"):
+                raise RuntimeError(
+                    f"reverse-map re-anchoring refused: {fname} already carries "
+                    f"{len(existing['subs'])} reverse-map entries from a prior run, and this run "
+                    f"computed {len(subs)} NEW substitutions for it. Composing them is unsound. "
+                    "Rebuild the tree pristine (tools/treebuilder/build.py --force) and re-enrich "
+                    "in a single pass, or hand-revert the file through reverse_enrich_bytes first.")
+
+            # Record provenance BEFORE the write: if anything below crashes,
+            # the finally-block still persists a map that covers every file
+            # written so far (this one included iff the write completes; a map
+            # entry without a completed write fails LOUDLY on any reverse
+            # attempt, never silently).
+            reverse_map["files"][fname] = {
+                "pre_sha256": sha256(raw),
+                "subs": subs,
+            }
+
+            replace_write_bytes(path, new_bytes)
+            # hardlink guard: a rewritten file MUST NOT share inodes any more
+            st = os.stat(path)
+            if st.st_nlink != 1:
+                raise RuntimeError(f"hardlink guard: {fname} still has nlink={st.st_nlink} after rewrite — "
+                                   "in-place corruption risk, aborting")
+            stats["files_touched"] += 1
+            stats["total_substitutions"] += len(subs)
+            stats["enum_classified"] += fstats["classified"]
+            stats["enum_skipped"] += fstats["skipped"]
+            stats["asset_renames"] += fstats["assets"]
+            stats["files"][fname] = fstats
+    finally:
+        # Provenance persistence is unconditional: files already rewritten when
+        # any abort strikes (compile-time bugs, the hardlink guard, operator
+        # interrupts) MUST have their substitutions on disk, or the written
+        # files are unprovenanced mutations until the next full tree rebuild.
+        write_reverse_map()
 
     return stats
 
