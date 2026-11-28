@@ -70,6 +70,7 @@ REMOTE_INSTALL_RE = re.compile(r"^remote_install_path : (.+)$", re.M)
 
 MARKER_COLLAPSING_ENUMS = "collapsing enums."
 MARKER_LOAD_AND_LINK = "SUCCESSFUL LOAD AND LINK TIME"
+MARKER_TERMINAL_COMPLETE = "Igor complete."
 
 
 class IgorError(Exception):
@@ -207,6 +208,7 @@ def parse_log(path):
     markers = {
         "collapsing_enums": MARKER_COLLAPSING_ENUMS in text,
         "load_and_link": MARKER_LOAD_AND_LINK in text,
+        "terminal_complete": MARKER_TERMINAL_COMPLETE in text,
     }
     m = IFF_SAVE_RE.search(text)
     game_zip = m.group(1) if m else None
@@ -219,11 +221,21 @@ def parse_log(path):
 def judge_success(parsed, artifact_exists):
     """The log is the verdict, never the rc (brief fact #3).
 
-    success = both compile markers present AND zero gml errors AND zero
-    other errors AND the compiled artifact on disk."""
+    success = both early compile markers AND the terminal completion marker
+    ('Igor complete.') AND zero gml errors AND zero other errors AND the
+    compiled artifact on disk.
+
+    The terminal marker is load-bearing: both early markers and the
+    'Saving IFF file' line land in the first third of the compile, so a log
+    silently truncated after that point is otherwise indistinguishable from
+    success — and would sign a STALE .app. 'Igor complete.' is printed even
+    on the packaging-failure shape (spike run4), so it claims only that the
+    compile ran to completion, never that packaging succeeded — packaging
+    failures are still caught by other_errors."""
     return bool(
         parsed.markers.get("collapsing_enums")
         and parsed.markers.get("load_and_link")
+        and parsed.markers.get("terminal_complete")
         and not parsed.gml_errors
         and not parsed.other_errors
         and artifact_exists
@@ -343,6 +355,30 @@ class CompileJob:
         self._out_dir = out_dir
         self._started_at = started_at
         self._report = None
+        # Igor spawns with start_new_session: it IS its process-group leader,
+        # pgid == pid. Every child it forks (GMAssetCompiler, Application Oven)
+        # inherits that group — group teardown is what kills them, never the
+        # bare pid. Captured now: after death the pid can be recycled and
+        # os.getpgid() on it is a race.
+        self._pgid = proc.pid
+
+    def kill_group(self, sig=9):
+        """SIGKILL the whole process group — leader AND every orphaned child.
+        Fallback to the bare pid only when the group lookup itself is gone
+        (already torn down) — in that case there is nothing left to kill."""
+        import signal as _signal
+        try:
+            os.killpg(self._pgid, sig)
+            return "group"
+        except ProcessLookupError:
+            # group already gone: leader dead and no members left, nothing to do
+            return "already-gone"
+        except PermissionError:
+            try:
+                self._proc.send_signal(sig if sig else _signal.SIGKILL)
+                return "pid-fallback"
+            except (ProcessLookupError, PermissionError):
+                return "already-gone"
 
     @property
     def log_path(self):
@@ -393,7 +429,11 @@ class CompileJob:
             rc = self._proc.wait(timeout=timeout)
             error = None
         except subprocess.TimeoutExpired:
-            self._proc.kill()
+            # teardown is the GROUP, never the bare pid: orphaned
+            # GMAssetCompiler/Application Oven children share the session
+            # group start_new_session created — signaling only Igor's pid
+            # leaves them running.
+            self.kill_group()
             rc = self._proc.wait()
             error = "compile killed after %.0fs timeout" % (timeout or 0)
         self._log_file.close()

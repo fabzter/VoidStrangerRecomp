@@ -34,6 +34,13 @@ Verifies tools/yypgen/igor.py + package.py + build_app.py:
   (j3) gml-error log => success False even with artifact present;
   (j4) packaging-error log => success False (other_errors non-empty);
   (j5) truncated log missing success markers => success False;
+  (j6) terminal-completion required: a log with BOTH early success markers AND
+       the game.zip-written line but truncated before 'Igor complete.' =>
+       success False even with artifact present (silent-truncation false-green
+       guard — a stale .app must never be signed);
+  (j7) 'Igor complete.' is a parsed marker: present in both the success AND
+       the packaging-failure fixtures (run4 proves the marker is not a
+       packaging-success claim — the other-errors list still kills that verdict);
 
   command construction (brief fact #1, verbatim):
   (c1) exact argv: binary, --project=<abs .yyp>, --runtime=VM, --rp, --uf, --lf,
@@ -50,6 +57,11 @@ Verifies tools/yypgen/igor.py + package.py + build_app.py:
   (k3) job.poll() returns None while the fake is still sleeping, then the
        report after completion — the backgrounded/poll interface exists;
   (k4) report carries gml_errors/other_errors/artifacts keys per contract;
+  (k5) second compile cleans stale artifacts from out/ before spawn;
+  (k6) wait(timeout) kills the WHOLE process group: a fake igor that spawns an
+       orphaned sleeper child leaves no surviving child after timeout teardown
+       (start_new_session puts children in the session group — the group is
+       what must be signaled);
 
   packaging (g):
   (g1) find_app resolves <install_root>/<name>/<DisplayName>.app using the
@@ -277,6 +289,29 @@ def main():
     check(igor.judge_success(parsed_trunc, artifact_exists=True) is False,
           "(j5) truncated log missing success markers => no success")
 
+    FX_TRUNC = os.path.join(FIXTURES, "igor-log-truncated-after-iff.log")
+    parsed_falsegreen = igor.parse_log(FX_TRUNC)
+    check(parsed_falsegreen.markers.get("collapsing_enums") is True
+          and parsed_falsegreen.markers.get("load_and_link") is True
+          and parsed_falsegreen.game_zip is not None
+          and len(parsed_falsegreen.gml_errors) == 0
+          and len(parsed_falsegreen.other_errors) == 0,
+          "(j6) fixture shape: the truncated log carries BOTH early markers, "
+          "the IFF-written line and zero errors — the false-green shape itself "
+          "(any pass here means the fixture doesn't test what it claims)")
+    check(parsed_falsegreen.markers.get("terminal_complete") is not True,
+          "(j6) truncated fixture lacks the terminal completion marker")
+    check(igor.judge_success(parsed_falsegreen, artifact_exists=True) is False,
+          "(j6) truncated-after-IFF log => NO success even with artifact present "
+          "— a stale .app must never be signed")
+    check(parsed_success.markers.get("terminal_complete") is True,
+          "(j7) success fixture carries the terminal completion marker")
+    check(parsed_pkg.markers.get("terminal_complete") is True,
+          "(j7) packaging-failure fixture ALSO carries it — the marker alone is "
+          "not a packaging-success claim (other_errors still kill that verdict)")
+    check(igor.judge_success(parsed_pkg, artifact_exists=True) is False,
+          "(j7) packaging-error log with terminal marker still fails the verdict")
+
     # ==================================================================
     # command construction
     # ==================================================================
@@ -432,6 +467,73 @@ def main():
     check(len([f for f in os.listdir(os.path.join(workfix, "out")) if f.endswith(".zip")]) == 1,
           "(k5) exactly one zip in out/ after two runs (got %r)"
           % sorted(os.listdir(os.path.join(workfix, "out"))))
+
+    # (k6) timeout teardown must kill the whole process GROUP — a fake igor
+    # spawning a detached sleeper child must leave no orphans behind.
+    orphan_script = os.path.join(fake_dir, "fake-igor-orphan.py")
+    child_pid_file = os.path.join(fake_dir, "child.pid")
+    if os.path.exists(child_pid_file):
+        os.unlink(child_pid_file)
+    with open(orphan_script, "w", encoding="utf-8") as f:
+        f.write("#!/usr/bin/env python3\n")
+        f.write("import subprocess, sys, time\n")
+        # detached-in-group child: same process group (no new session), sleeping forever
+        f.write("child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(600)'])\n")
+        f.write("open(%r, 'w').write(str(child.pid))\n" % child_pid_file)
+        f.write("time.sleep(600)\n")
+    work_orphan = os.path.join(tmp, "work-orphan")
+    job3 = igor.compile_async(projfix, work_dir=work_orphan, igor_path=orphan_script,
+                              igor_interpreter=sys.executable)
+    # give the child time to spawn and record its pid
+    child_pid = None
+    for _ in range(100):
+        if os.path.exists(child_pid_file):
+            try:
+                child_pid = int(open(child_pid_file).read().strip())
+                break
+            except ValueError:
+                pass
+        time.sleep(0.05)
+    check(child_pid is not None,
+          "(k6) fixture: orphan sleeper child spawned and pid recorded (got %r)" % child_pid)
+
+    def pid_alive(pid):
+        if pid is None:
+            return False
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return False
+        except PermissionError:
+            return True
+        # zombie children of our own process report alive to kill(pid, 0);
+        # treat zombies as dead — they are reaped/defunct, not running work
+        try:
+            with open("/proc/%s/stat" % pid) as zf:
+                return zf.read().split()[2] != "Z"
+        except Exception:
+            pass
+        try:
+            ps = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)],
+                                capture_output=True, text=True)
+            return not ps.stdout.strip().startswith("Z")
+        except Exception:
+            return True
+
+    check(child_pid is not None and pid_alive(child_pid),
+          "(k6) fixture: orphan child is alive before the timeout fires")
+    report3 = job3.wait(timeout=3)
+    check(report3.error is not None and "timeout" in str(report3.error),
+          "(k6) timeout teardown engaged (error=%r)" % (report3.error,))
+    check(report3.success is False,
+          "(k6) a killed compile never reports success")
+    # allow a moment for group teardown to propagate, then verify
+    time.sleep(0.5)
+    leader_alive = pid_alive(job3.pid)
+    child_still = pid_alive(child_pid)
+    check(not leader_alive and not child_still,
+          "(k6) process-group kill: neither leader (alive=%r) nor orphan child "
+          "(alive=%r) survives the timeout teardown" % (leader_alive, child_still))
 
     # ==================================================================
     # packaging

@@ -1,0 +1,78 @@
+Options: /Users/Shared/GameMakerStudio2/Cache/runtimes/runtime-2024.14.2.255/bin/platform_setting_defaults.json
+Options: /Users/fabzter/Library/Application Support/GameMakerStudio2/faboster_3390632/local_settings.json
+Setting up the Asset compiler
+Found Project Format 2
++++ GMSC serialisation:  SUCCESSFUL LOAD AND LINK TIME: 2829.715ms
+Success
+finished adding assets from /tmp/igor-spike/yyp-enumtest/void_stranger.yyp.
+Release build
+Options: /tmp/igor-spike/cache/PlatformOptions.json
+homedir : /Users/fabzter
+remote_install_path : /Users/fabzter/gamemakerstudio2/GM_MAC/void_stranger
+Options: /tmp/igor-spike/cache/ExtensionOptions.json
+PlatformOptions
+Looking for built-in fallback image in /Users/Shared/GameMakerStudio2/Cache/runtimes/runtime-2024.14.2.255/bin/BuiltinImages
+Compile Constants...finished.
+Remove DnD...finished.
+Compile Scripts...finished.
+Compile Rooms...finished..... 0 CC empty
+Compile UI Layers...finished..... 0 CC empty
+Compile Objects...finished.... 0 empty events
+Compile Timelines...finished.
+Compile Triggers...finished.
+Compile Extensions...finished.
+Global scripts...finished.
+collapsing enums.
+Final Compile...Final Compile finished.
+Saving IFF file... /tmp/igor-spike/game.zip
+Writing Chunk... GEN8 size ... -0.00 MB
+option_game_speed=60
+Writing Chunk... OPTN size ... 0.00 MB
+Writing Chunk... LANG size ... 0.00 MB
+Writing Chunk... EXTN size ... 0.00 MB
+Writing Chunk... SOND size ... 0.00 MB
+Writing Chunk... AGRP size ... 0.01 MB
+Writing Chunk... SPRT size ... 0.00 MB
+Writing Chunk... BGND size ... 2.24 MB
+Writing Chunk... PATH size ... 0.00 MB
+Writing Chunk... SCPT size ... 0.00 MB
+Writing Chunk... GLOB size ... 0.06 MB
+Writing Chunk... SHDR size ... 0.00 MB
+Writing Chunk... FONT size ... 0.00 MB
+Writing Chunk... TMLN size ... 0.00 MB
+Writing Chunk... OBJT size ... 0.00 MB
+Writing Chunk... FEDS size ... 0.61 MB
+Writing Chunk... ACRV size ... 0.00 MB
+Writing Chunk... SEQN size ... 0.00 MB
+Writing Chunk... TAGS size ... 0.00 MB
+Writing Chunk... ROOM size ... 0.00 MB
+Writing Chunk... UILR size ... 2.65 MB
+Writing Chunk... DAFL size ... 0.00 MB
+Writing Chunk... EMBI size ... 0.00 MB
+Writing Chunk... PSEM size ... 0.00 MB
+Writing Chunk... PSYS size ... 0.00 MB
+Writing Chunk... TPAGE size ... 0.00 MB
+Texture Group - __YY__0fallbacktexture.png_YYG_AUTO_GEN_TEX_GROUP_NAME_
+Texture Group - Default
+Writing Chunk... TGIN size ... 0.26 MB
+Writing Chunk... CODE size ... 0.01 MB
+Writing Chunk... VARI size ... 3.59 MB
+Writing Chunk... FUNC size ... 0.44 MB
+Writing Chunk... FEAT size ... 0.00 MB
+Writing Chunk... STRG size ... 0.00 MB
+Writing Chunk... TXTR size ... 0.78 MB
+0 Compressing texture... writing texture __yy__0fallbacktexture.png_yyg_auto_gen_tex_group_name__0.yytex... 
+1 Compressing texture... writing texture default_0.yytex... 
+2 Compressing texture... writing texture default_1.yytex... 
+3 Compressing texture... writing texture default_2.yytex... 
+4 Compressing texture... writing texture default_3.yytex... 
+5 Compressing texture... writing texture default_4.yytex... 
+6 Compressing texture... writing texture default_5.yytex... 
+7 Compressing texture... writing texture default_6.yytex... 
+8 Compressing texture... writing texture default_7.yytex... 
+9 Compressing texture... writing texture default_8.yytex... 
+10 Compressing texture... writing texture default_9.yytex... 
+11 Compressing texture... writing texture default_10.yytex... 
+Writing Chunk... AUDO size ... 3.48 MB
+Writing Audio Group 'audiogroup_music'
+Writing Audio Group 'audiogroup_soundeffects'
