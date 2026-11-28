@@ -7,6 +7,11 @@ Consumes:
   tree/fonts/glyphs_<name>.csv    extraction glyph metrics (one row per glyph:
                                   char;x;y;w;h;shift;offset — row 0 is the
                                   font summary header)
+  spikes/splitgm-out/__SplitGM_Unrepresented/Fonts/*_<name>.details.txt
+                                  extraction details — carries ascenderOffset,
+                                  which the tree font jsons DROP (review I1a:
+                                  the treebuilder never copied it; vertical
+                                  text positioning fidelity lives only here)
 
 Produces:
   <outdir>/fonts/<name>/<name>.yy    GMFont rv2.0 modern shape with the full
@@ -77,6 +82,31 @@ def _write_json(path, obj):
         f.write("\n")
 
 
+DETAILS_DIR = os.path.join(REPO, "spikes", "splitgm-out",
+                           "__SplitGM_Unrepresented", "Fonts")
+
+
+def details_ascender_offsets():
+    """Parse `AscenderOffset: N` out of every *__SplitGM details file,
+    keyed by font name. The tree fonts/*.json drop this field entirely —
+    these details files are the only extraction artifact carrying it.
+    Returns {} when the directory is unavailable (callers go loud)."""
+    offsets = {}
+    if not os.path.isdir(DETAILS_DIR):
+        return offsets
+    for f in sorted(os.listdir(DETAILS_DIR)):
+        if not f.endswith(".details.txt"):
+            continue
+        # filename shape: 000000_<name>.details.txt
+        stem = f[:-len(".details.txt")]
+        name = stem.split("_", 1)[1] if "_" in stem else stem
+        txt = open(os.path.join(DETAILS_DIR, f), encoding="utf-8").read()
+        m = re.search(r"^AscenderOffset:\s*(-?\d+)", txt, re.M)
+        if m:
+            offsets[name] = int(m.group(1))
+    return offsets
+
+
 def tree_font_names(tree_dir):
     fd = os.path.join(tree_dir, "fonts")
     return sorted(os.path.splitext(f)[0]
@@ -140,7 +170,7 @@ def build_glyphs(rows):
     return glyphs
 
 
-def build_font_yy(name, meta, rows, strategy="texture"):
+def build_font_yy(name, meta, rows, strategy="texture", ascender_offset=0):
     """GMFont .yy in the modern rv2.0 shape.
 
     strategy "texture":  pin the extraction artifacts (regenerateBitmap false,
@@ -155,7 +185,7 @@ def build_font_yy(name, meta, rows, strategy="texture"):
         "AntiAlias": int(meta["antiAliasing"]),
         "applyKerning": 0,
         "ascender": int(meta["ascender"]),
-        "ascenderOffset": 0,
+        "ascenderOffset": int(ascender_offset),
         "bold": bool(meta["bold"]),
         "canGenerateBitmap": True,
         "charset": int(meta["charset"]),
@@ -211,6 +241,7 @@ def inject(project_dir, report, tree_dir=None, strategy="texture"):
     names = asset_order(tree_dir, tree_font_names(tree_dir))
 
     report.setdefault("font_fallbacks", [])
+    offsets = details_ascender_offsets()
     created = 0
     entries = []
     for name in names:
@@ -225,6 +256,11 @@ def inject(project_dir, report, tree_dir=None, strategy="texture"):
             continue
         meta = json.load(open(meta_path, encoding="utf-8"))
         rows = glyph_rows(csv_path)
+        if name not in offsets:
+            report["unmapped"].append(
+                {"kind": "font", "file": name,
+                 "why": "ascenderOffset details file missing — emitting 0, "
+                        "vertical-positioning fidelity unverifiable for this font"})
         if not rows:
             report["unmapped"].append(
                 {"kind": "font", "file": name, "why": "glyph csv carries no rows"})
@@ -240,7 +276,8 @@ def inject(project_dir, report, tree_dir=None, strategy="texture"):
         os.makedirs(d)
         shutil.copyfile(png_path, os.path.join(d, name + ".png"))
         _write_json(os.path.join(d, name + ".yy"),
-                    build_font_yy(name, meta, rows, strategy=use_strategy))
+                    build_font_yy(name, meta, rows, strategy=use_strategy,
+                                  ascender_offset=offsets.get(name, 0)))
         if use_strategy == "fallback":
             report["font_fallbacks"].append(
                 {"font": name,

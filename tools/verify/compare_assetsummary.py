@@ -99,6 +99,93 @@ def iff_chunk_lengths(path):
     return lengths
 
 
+def _int(v):
+    """int coercion with the same never-crash contract as _num."""
+    try:
+        return int(float(v))
+    except (TypeError, ValueError, OverflowError):
+        return -999999
+
+
+def _num(v):
+    """defensive numeric coercion: unparseable input returns a NaN sentinel
+    that diverges from every expectation instead of crashing the comparison."""
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return float("nan")
+
+
+def font_field_divergences(meta, rows, cf, ascender_offset=0):
+    """Full-field fidelity comparison of ONE compiled font entry (cf) against
+    the tree extraction ground truth (meta json + glyph csv rows). Pure
+    function — returns a list of divergence strings, empty when exact.
+
+    EVERY dumped field is compared. Expectations:
+      displayName/emSize/bold/italic/charset/antiAliasing/scaleX/scaleY/
+      ascender/glyphCount+table/texture dims — tree json + csv verbatim;
+      ascenderOffset — the SplitGM details files (the tree jsons drop it);
+      sdfSpread — 0: extraction truth is 0 for every font and the compiler
+        writes 0 for non-SDF fonts regardless of the .yy key (probe-verified:
+        .yy sdfSpread 8 still compiles to 0 when usesSDF is false);
+      lineHeight — 0 (extraction truth; no nonzero source exists);
+      rangeStart/rangeEnd — derived: min/max glyph character. In this game
+        every font spans 32..9647 where 9647 is the mandatory default
+        character, so derived == original exactly; documented semantics.
+    """
+    status = []
+    if cf.get("glyphCount") == 0 or not cf.get("glyphs"):
+        return ["STRIPPED — glyph table empty in compiled output"]
+    if cf["glyphCount"] != len(rows):
+        status.append("glyphCount %d != extraction %d" % (cf["glyphCount"], len(rows)))
+    else:
+        comp_glyphs = sorted(cf["glyphs"], key=lambda g: g["character"])
+        mismatches = []
+        for want, got in zip(rows, comp_glyphs):
+            for k in ("character", "x", "y", "w", "h", "shift", "offset"):
+                if int(got.get(k, -99999)) != int(want[k]):
+                    mismatches.append((want["character"], k, got.get(k), want[k]))
+                    break
+        if mismatches:
+            status.append("glyph table diverges: first %s" % (mismatches[0],))
+    if cf.get("displayName") != meta["displayName"]:
+        status.append("displayName %r != %r" % (cf.get("displayName"), meta["displayName"]))
+    if _num(cf.get("emSize")) != float(meta["emSize"]):
+        status.append("emSize %s != %s" % (cf.get("emSize"), meta["emSize"]))
+    if bool(cf.get("bold")) != bool(meta["bold"]):
+        status.append("bold %r != %r" % (cf.get("bold"), meta["bold"]))
+    if bool(cf.get("italic")) != bool(meta["italic"]):
+        status.append("italic %r != %r" % (cf.get("italic"), meta["italic"]))
+    if _int(cf.get("charset")) != int(meta["charset"]):
+        status.append("charset %r != %r" % (cf.get("charset"), meta["charset"]))
+    if _int(cf.get("antiAliasing")) != int(meta["antiAliasing"]):
+        status.append("antiAliasing %r != %r" % (cf.get("antiAliasing"), meta["antiAliasing"]))
+    if _num(cf.get("scaleX")) != float(meta["scaleX"]):
+        status.append("scaleX %r != %r" % (cf.get("scaleX"), meta["scaleX"]))
+    if _num(cf.get("scaleY")) != float(meta["scaleY"]):
+        status.append("scaleY %r != %r" % (cf.get("scaleY"), meta["scaleY"]))
+    if _int(cf.get("ascender")) != int(meta["ascender"]):
+        status.append("ascender %r != %r" % (cf.get("ascender"), meta["ascender"]))
+    if _int(cf.get("ascenderOffset")) != int(ascender_offset):
+        status.append("ascenderOffset %r != extraction details %r"
+                      % (cf.get("ascenderOffset"), ascender_offset))
+    if _int(cf.get("sdfSpread")) != 0:
+        status.append("sdfSpread %r != 0 (non-SDF compile truth)" % cf.get("sdfSpread"))
+    if _num(cf.get("lineHeight")) != 0:
+        status.append("lineHeight %r != 0 (extraction truth)" % cf.get("lineHeight"))
+    chars = sorted(r["character"] for r in rows)
+    if _int(cf.get("rangeStart")) != chars[0]:
+        status.append("rangeStart %r != min glyph char %r" % (cf.get("rangeStart"), chars[0]))
+    if _int(cf.get("rangeEnd")) != chars[-1]:
+        status.append("rangeEnd %r != max glyph char %r" % (cf.get("rangeEnd"), chars[-1]))
+    if (cf.get("textureWidth"), cf.get("textureHeight")) != \
+            (meta["texture"]["boundingWidth"], meta["texture"]["boundingHeight"]):
+        status.append("texture dims %sx%s != extraction %sx%s" % (
+            cf.get("textureWidth"), cf.get("textureHeight"),
+            meta["texture"]["boundingWidth"], meta["texture"]["boundingHeight"]))
+    return status
+
+
 def compare(game_ios, summary_path, tree_dir=TREE, json_out=None):
     failures = []
     evidence = []
@@ -113,6 +200,20 @@ def compare(game_ios, summary_path, tree_dir=TREE, json_out=None):
         evidence.append("FAIL - " + msg)
 
     summary = json.load(open(summary_path, encoding="utf-8"))
+
+    # ascenderOffset ground truth lives ONLY in the SplitGM details files
+    # (the tree font jsons drop it — review I1a). The comparator consumes the
+    # same source as the emitter so a fidelity regression cannot hide in the
+    # gap between them.
+    sys.path.insert(0, os.path.join(REPO, "tools", "yypgen"))
+    try:
+        import fonts as _fonts_mod
+        offsets = _fonts_mod.details_ascender_offsets()
+    except Exception:
+        offsets = {}
+    if not offsets:
+        bad("ascenderOffset ground truth unavailable (SplitGM details files) — "
+            "the fidelity comparison cannot run")
 
     # ---------- chunk inventory (independent raw parse) ----------
     try:
@@ -149,39 +250,12 @@ def compare(game_ios, summary_path, tree_dir=TREE, json_out=None):
             font_problems.append((name, "absent from compiled FONT chunk"))
             report["fonts"][name] = "absent"
             continue
-        status = []
-        if cf["glyphCount"] == 0 or not cf.get("glyphs"):
+        if cf.get("glyphCount") == 0 or not cf.get("glyphs"):
             stripped.append(name)
             report["fonts"][name] = "STRIPPED"
             continue
-        if cf["glyphCount"] != len(rows):
-            status.append("glyphCount %d != extraction %d" % (cf["glyphCount"], len(rows)))
-        else:
-            # full table comparison — the fidelity evidence
-            comp_glyphs = sorted(cf["glyphs"], key=lambda g: g["character"])
-            mismatches = []
-            for want, got in zip(rows, comp_glyphs):
-                for k in ("character", "x", "y", "w", "h", "shift", "offset"):
-                    if int(got.get(k, -99999)) != int(want[k]):
-                        mismatches.append((want["character"], k, got.get(k), want[k]))
-                        break
-            if mismatches:
-                status.append("glyph table diverges: first %s" % (mismatches[0],))
-        if cf.get("displayName") != meta["displayName"]:
-            status.append("displayName %r != %r" % (cf.get("displayName"), meta["displayName"]))
-        if float(cf.get("emSize") or 0) != float(meta["emSize"]):
-            status.append("emSize %s != %s" % (cf.get("emSize"), meta["emSize"]))
-        if int(cf.get("charset") or 0) != int(meta["charset"]):
-            status.append("charset mismatch")
-        if int(cf.get("antiAliasing") or 0) != int(meta["antiAliasing"]):
-            status.append("antiAliasing mismatch")
-        if int(cf.get("ascender") or 0) != int(meta["ascender"]):
-            status.append("ascender %s != %s" % (cf.get("ascender"), meta["ascender"]))
-        if (cf.get("textureWidth"), cf.get("textureHeight")) != \
-                (meta["texture"]["boundingWidth"], meta["texture"]["boundingHeight"]):
-            status.append("texture dims %sx%s != extraction %sx%s" % (
-                cf.get("textureWidth"), cf.get("textureHeight"),
-                meta["texture"]["boundingWidth"], meta["texture"]["boundingHeight"]))
+        status = font_field_divergences(meta, rows, cf,
+                                        ascender_offset=offsets.get(name, 0))
         if status:
             font_problems.append((name, "; ".join(status)))
             report["fonts"][name] = "diverged: " + "; ".join(status[:2])
@@ -269,6 +343,15 @@ def compare(game_ios, summary_path, tree_dir=TREE, json_out=None):
             report["shaders"][name] = "absent"
             continue
         problems = []
+        # vertex attributes: the canonical GM triple — the extraction carries
+        # no tree-side copy, but every original and compiled shader uses this
+        # exact ordered triple (probe-verified); a divergence here means the
+        # compiler rewrote the attribute contract the GML-side shader use
+        # depends on.
+        want_attrs = ["in_Position", "in_Colour", "in_TextureCoord"]
+        if cs.get("vertexAttrs") != want_attrs:
+            problems.append("vertexAttrs %r != canonical %r"
+                            % (cs.get("vertexAttrs"), want_attrs))
         for kind, sha_key, len_key in (
                 ("fsh", "glslEsFragmentSha", "glslEsFragmentLen"),
                 ("vsh", "glslEsVertexSha", "glslEsVertexLen")):

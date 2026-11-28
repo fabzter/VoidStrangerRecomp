@@ -335,6 +335,105 @@ def main():
           "F8: font loud-report fallback list present and empty — every font "
           "took the texture-font path (got %r)" % fallback)
 
+    # F9: ascenderOffset emission correctness per font. The tree font jsons
+    # DROP this field — the SplitGM details files are the only extraction
+    # artifact carrying it, and vertical text positioning fidelity depends
+    # on it (review I1a). Ground truth: the details files themselves.
+    import fonts as _fonts_mod
+    offsets = _fonts_mod.details_ascender_offsets()
+    check(len(offsets) == 14,
+          "F9a: all 14 fonts have ascenderOffset ground truth in the SplitGM "
+          "details files (got %d)" % len(offsets))
+    ao_problems = []
+    for name in font_names:
+        yy_path = os.path.join(YYP, "fonts", name, name + ".yy")
+        if not os.path.isfile(yy_path):
+            continue
+        yy = parse_lenient(yy_path)
+        want = offsets.get(name, 0)
+        got = yy.get("ascenderOffset")
+        if got != want:
+            ao_problems.append((name, "ascenderOffset %r != details %r" % (got, want)))
+    check(not ao_problems,
+          "F9b: every font .yy emits the details-file ascenderOffset verbatim "
+          "(%d problems%s)" %
+          (len(ao_problems), "" if not ao_problems else "; first: %s" % ao_problems[0]))
+    nonzero = sorted(n for n, v in offsets.items() if v)
+    check(nonzero == ["fnt_eb", "fnt_fixed", "fnt_past", "fnt_past2", "fnt_suomi_12"],
+          "F9c: extraction ascenderOffset nonzero set is the controller-pinned "
+          "5 fonts (got %s)" % nonzero)
+
+    # F10: comparator full-field coverage — the pure per-font comparison
+    # function must (1) produce zero divergences for a faithful synthetic
+    # entry and (2) detect a tamper in EVERY compared field. Unit-level
+    # coverage; integration proof is the artifact run itself.
+    sys.path.insert(0, os.path.join(REPO, "tools", "verify"))
+    import importlib.util as _ilu
+    spec = _ilu.spec_from_file_location(
+        "compare_assetsummary", os.path.join(REPO, "tools", "verify", "compare_assetsummary.py"))
+    ca = _ilu.module_from_spec(spec)
+    spec.loader.exec_module(ca)
+
+    meta = json.load(open(os.path.join(TREE, "fonts", "fnt_eb.json"), encoding="utf-8"))
+    rows = glyph_rows("fnt_eb")
+    chars = sorted(r["character"] for r in rows)
+    faithful = {
+        "displayName": meta["displayName"],
+        "emSize": str(float(meta["emSize"])),
+        "bold": meta["bold"], "italic": meta["italic"],
+        "charset": meta["charset"], "antiAliasing": meta["antiAliasing"],
+        "scaleX": meta["scaleX"], "scaleY": meta["scaleY"],
+        "ascender": meta["ascender"],
+        "ascenderOffset": offsets["fnt_eb"],
+        "sdfSpread": 0, "lineHeight": 0,
+        "rangeStart": chars[0], "rangeEnd": chars[-1],
+        "glyphCount": len(rows),
+        "glyphs": [dict(r) for r in rows],
+        "textureWidth": meta["texture"]["boundingWidth"],
+        "textureHeight": meta["texture"]["boundingHeight"],
+    }
+    base_divs = ca.font_field_divergences(meta, rows, dict(faithful),
+                                          ascender_offset=offsets["fnt_eb"])
+    check(not base_divs,
+          "F10a: comparator produces zero divergences for a faithful entry "
+          "(got %s)" % (base_divs or "none"))
+    tamper_fields = ["displayName", "emSize", "bold", "italic", "charset",
+                     "antiAliasing", "scaleX", "scaleY", "ascender",
+                     "ascenderOffset", "sdfSpread", "lineHeight",
+                     "rangeStart", "rangeEnd", "glyphCount",
+                     "textureWidth", "textureHeight"]
+    undetected = []
+    for field in tamper_fields:
+        tampered = dict(faithful)
+        v = tampered[field]
+        if isinstance(v, bool):
+            tampered[field] = not v
+        elif isinstance(v, str):
+            tampered[field] = v + "X"
+        else:
+            tampered[field] = (v or 0) + 1
+        divs = ca.font_field_divergences(meta, rows, tampered,
+                                         ascender_offset=offsets["fnt_eb"])
+        # the texture dims divergence is labeled "texture dims" covering both
+        # width and height in one comparison
+        if field.startswith("texture"):
+            hit = any("texture" in d.lower() for d in divs)
+        else:
+            hit = any(field.lower() in d.lower() for d in divs)
+        if not hit:
+            undetected.append(field)
+    check(not undetected,
+          "F10b: comparator detects a tamper in every compared field "
+          "(undetected: %s)" % (undetected or "none"))
+    # glyph-table tamper: one glyph x coordinate off by one
+    tampered = dict(faithful)
+    tampered["glyphs"] = [dict(r) for r in rows]
+    tampered["glyphs"][5]["x"] += 1
+    divs = ca.font_field_divergences(meta, rows, tampered,
+                                     ascender_offset=offsets["fnt_eb"])
+    check(any("glyph" in d.lower() for d in divs),
+          "F10c: comparator detects a single-glyph table tamper (got %s)" % (divs or "none"))
+
     # ==================================================================
     # S. steamworks stub — census completeness
     # ==================================================================
