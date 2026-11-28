@@ -56,8 +56,13 @@ def vstool_cmd():
 MAX_RUN_ATTEMPTS = 5
 
 
+TREE = os.path.join(REPO, "tree")
+
+
 def run_rebuild(outdir, extra_args, donor=DONOR):
-    cmd = vstool_cmd() + ["rebuild", donor, outdir] + extra_args
+    # rebuild is tree-driven since Task 5 (donor+patch builder): --tree is
+    # required, positional donor/outdir retained as the legacy form.
+    cmd = vstool_cmd() + ["rebuild", donor, outdir, "--tree", TREE] + extra_args
     last = None
     for attempt in range(1, MAX_RUN_ATTEMPTS + 1):
         try:
@@ -107,6 +112,9 @@ def main():
     if vstool_cmd() is None:
         print(f"HARNESS ERROR: vstool not built — expected {VSTOOL_BIN} or {VSTOOL_DLL}. "
               "Run: dotnet build tools/vstool", file=sys.stderr)
+        return 2
+    if not os.path.isdir(TREE):
+        print(f"HARNESS ERROR: tree missing: {TREE} — run python3 tools/treebuilder/build.py", file=sys.stderr)
         return 2
 
     workdir = tempfile.mkdtemp(prefix="pinned-fallback-")
@@ -216,6 +224,28 @@ def main():
     else:
         failures.append(f"sha256-mismatched donor not refused properly: rc={proc.returncode} "
                         f"stderr={proc.stderr[-300:]}")
+
+    # ---------- run 5: present-but-unpinned companion must refuse (tri-state fix) ----------
+    print("run 5/5: unpinned-companion refusal (tri-state fix) ...", flush=True)
+    tri_dir = os.path.join(workdir, "tri-donor")
+    os.makedirs(tri_dir, exist_ok=True)
+    # real data.win with its real hash pinned; audiogroup1.dat present but NOT pinned
+    shutil.copyfile(DONOR, os.path.join(tri_dir, "data.win"))
+    shutil.copyfile(os.path.join(os.path.dirname(DONOR), "audiogroup1.dat"),
+                    os.path.join(tri_dir, "audiogroup1.dat"))
+    import hashlib
+    h = hashlib.sha256(open(DONOR, "rb").read()).hexdigest()
+    with open(os.path.join(tri_dir, "SHA256SUMS.txt"), "w") as f:
+        f.write(h + "  data.win\n")
+    proc = run_rebuild(os.path.join(workdir, "out-unpinned"), ["--limit", "1"],
+                       donor=os.path.join(tri_dir, "data.win"))
+    if proc.returncode == 2 and "no entry in SHA256SUMS" in proc.stderr:
+        evidence.append("tri-state fix proven: present-but-unpinned companion refused (exit 2, before load)")
+    elif proc.returncode == 0:
+        failures.append("present-but-unpinned companion was NOT refused — tri-state bug regressed "
+                        "(report would claim donorSha256Verified=true over an unverified input)")
+    else:
+        failures.append(f"unpinned-companion refusal malformed: rc={proc.returncode} stderr={proc.stderr[-300:]}")
 
     verdict = "PASS" if not failures else "FAIL"
     result = {"verdict": verdict, "evidence": evidence, "failures": failures}

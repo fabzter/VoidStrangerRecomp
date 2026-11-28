@@ -98,6 +98,16 @@ def verify_donor_sha256(donor_dir):
     if mismatches:
         raise ValueError("donor sha256 mismatch — refusing to compare against an unverified baseline: "
                          + "; ".join(mismatches))
+    # Tri-state fix (Task-3 review carry-over, aligned with vstool rebuild): the
+    # harness INPUT files (data.win, audiogroup .dat, voidstranger_data.csv) must
+    # never be silently skipped when present-but-unpinned — an unverifiable input
+    # is not a verified input. Fail closed, same as a hash mismatch.
+    harness_inputs = ["audiogroup1.dat", "audiogroup2.dat", "voidstranger_data.csv"]
+    unpinned = [f for f in harness_inputs
+                if os.path.exists(os.path.join(donor_dir, f)) and f not in expected]
+    if unpinned:
+        raise ValueError("donor harness inputs present but missing from SHA256SUMS.txt — refusing to compare "
+                         "against a partially-unverified baseline: " + ", ".join(unpinned))
     return verified
 
 

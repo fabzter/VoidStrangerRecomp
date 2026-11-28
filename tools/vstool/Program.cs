@@ -72,16 +72,25 @@ usage:
     Progress is journaled to <outdir>/compile-progress.ndjson so partial
     results survive unexpected termination.
 
-  vstool rebuild <donor data.win> <outdir> [--limit N] [--strategy batch|per-entry] [--no-recompile]
+  vstool rebuild --tree <dir> --donor <data.win> --out <dir|file> [--limit N] [--strategy batch|per-entry] [--no-recompile]
 
-    Milestone-0 donor round-trip: load donor, recompile every ROOT code entry
-    from its own decompilation (no edits), write <outdir>/data.win plus copied
-    audiogroup/csv companions. Entries that fail keep donor bytecode
-    (""bytecode-pinned""); details in <outdir>/rebuild-report.json.
+    Donor+patch builder: load donor, replace donor assets with tree versions
+    wherever tree content differs (sprites/sounds hash+semantic diff, rooms
+    byte-diff, gml always recompiled from tree/gml/), write the output data.win
+    plus copied/patched audiogroup/csv companions. Edited sound bytes are
+    spliced into the output audiogroupN.dat. Entries that fail compile keep
+    donor bytecode (""bytecode-pinned""); all diffs/replacements/pins are in
+    <outdir>/rebuild-report.json.
+
+    Legacy positional form 'vstool rebuild <donor data.win> <outdir>' still
+    accepted; --tree is always required. --out ending in .win is the output
+    file (companions land beside it); otherwise it is the output directory.
 
     The donor (and present companions) are sha256-verified against
     SHA256SUMS.txt next to the donor BEFORE loading — verification failure
-    aborts the rebuild. Use --skip-donor-verify only for experiments.
+    aborts the rebuild, and a companion that is present but has no sums entry
+    is a hard error (unverifiable input is not a verified input).
+    Use --skip-donor-verify only for experiments.
 
     options:
       --limit N       only recompile the first N root entries
