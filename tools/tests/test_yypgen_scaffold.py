@@ -451,8 +451,29 @@ def main():
         check(len(removed) == 0,
               "(k) no scaffold resources dropped (removed %d: %s)"
               % (len(removed), removed[:3]))
-        check(len(added) == 1,
-              "(k) exactly one resource added (enum_decls) (added %d: %s)"
+        # sanctioned additions grow with the pipeline tasks: T3 enum_decls,
+        # T5 tilesets+backing sprites, T6 fonts+shaders+SteamworksStub. The
+        # invariant is CLOSED-WORLD: every addition must be a member of the
+        # sanctioned set, and nothing outside it may appear. Unsanctioned
+        # additions fail loudly, named.
+        import re as _re
+        def sanctioned(name, path):
+            if (name, path) == ("enum_decls", "scripts/enum_decls_sgm3/enum_decls_sgm3.yy"):
+                return True
+            if path.startswith("tilesets/") or _re.match(r"sprites/spr_tile_", path):
+                return True  # T5 tilesets + backing sprites
+            if path.startswith("fonts/") or path.startswith("shaders/"):
+                return True  # T6 asset injection
+            if (name, path) == ("SteamworksStub", "extensions/SteamworksStub/SteamworksStub.yy"):
+                return True  # T6 steamworks no-op stub
+            return False
+        unsanctioned = [(n, p) for n, p in added if not sanctioned(n, p)]
+        check(not unsanctioned,
+              "(k) every added resource is sanctioned (T3 enum_decls, T5 "
+              "tilesets+sprites, T6 fonts+shaders+SteamworksStub) — "
+              "unsanctioned: %s" % (unsanctioned[:4] or "none"))
+        check(len(added) >= 1,
+              "(k) pipeline additions present (added %d: %s)"
               % (len(added), added[:3]))
 
     # ------------------------------------------------------------------
