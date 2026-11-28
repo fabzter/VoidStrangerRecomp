@@ -1,0 +1,141 @@
+Options: /Users/Shared/GameMakerStudio2/Cache/runtimes/runtime-2024.14.2.255/bin/platform_setting_defaults.json
+Options: /Users/fabzter/Library/Application Support/GameMakerStudio2/faboster_3390632/local_settings.json
+Setting up the Asset compiler
+Found Project Format 2
++++ GMSC serialisation:  SUCCESSFUL LOAD AND LINK TIME: 2692.029ms
+Success
+finished adding assets from /Users/fabzter/src/VoidStrangerRecomp/spikes/splitgm-out/void_stranger.yyp.
+Release build
+Options: /tmp/igor-spike/cache/PlatformOptions.json
+homedir : /Users/fabzter
+remote_install_path : /Users/fabzter/gamemakerstudio2/GM_MAC/void_stranger
+Options: /tmp/igor-spike/cache/ExtensionOptions.json
+PlatformOptions
+Looking for built-in fallback image in /Users/Shared/GameMakerStudio2/Cache/runtimes/runtime-2024.14.2.255/bin/BuiltinImages
+Compile Constants...finished.
+Remove DnD...finished.
+Compile Scripts...
+Error : gml_GlobalScript_scr_lev_check_sgm3(43) : enum "UnknownEnum" has already been defined
+
+Error : gml_GlobalScript_scr_loadmenu_sgm3(81) : enum "UnknownEnum" has already been defined
+
+Error : gml_GlobalScript_exit_game_sgm3(115) : enum "UnknownEnum" has already been defined
+
+Error : gml_GlobalScript_scr_can_enemy_act_sgm3(21) : enum "UnknownEnum" has already been defined
+
+Error : gml_GlobalScript_scr_knocks_cancelled_sgm3(24) : enum "UnknownEnum" has already been defined
+finished.
+Compile Rooms...finished..... 0 CC empty
+Compile UI Layers...finished..... 0 CC empty
+Compile Objects...
+Error : gml_Object_obj_npc_failure_006_Create_0(34) : enum "UnknownEnum" has already been defined
+
+Error : gml_Object_obj_npc_failure_006_Alarm_1(11) : enum "UnknownEnum" has already been defined
+
+Error : gml_Object_obj_npc_failure_006_Step_0(111) : enum "UnknownEnum" has already been defined
+[... excerpt: thousands of near-identical enum GML errors elided ...]
+
+Error : gml_Object_obj_npc_riddle_Step_0(59) : enum reference 'Value_13' does not exist in 'UnknownEnum'
+
+Error : gml_Object_obj_npc_riddle_Step_0(62) : enum reference 'Value_13' does not exist in 'UnknownEnum'
+
+Error : gml_Object_obj_enemy_bee_fake2_Create_0(5) : enum reference 'Value_0' does not exist in 'UnknownEnum'
+
+Error : gml_Object_obj_enemy_bee_fake2_Create_0(5) : enum reference 'Value_0' does not exist in 'UnknownEnum'
+
+Error : gml_Object_obj_enemy_bee_fake2_Step_0(66) : enum reference 'Value_0' does not exist in 'UnknownEnum'
+
+Error : gml_Object_obj_enemy_bee_fake2_Step_0(86) : enum reference 'Value_11' does not exist in 'UnknownEnum'
+
+Error : gml_Object_obj_enemy_bee_fake2_Step_0(100) : enum reference 'Value_0' does not exist in 'UnknownEnum'
+
+Error : gml_Object_obj_enemy_bee_fake2_Step_0(105) : enum reference 'Value_0' does not exist in 'UnknownEnum'
+
+Error : gml_Object_obj_enemy_bee_fake2_Step_0(117) : enum reference 'Value_0' does not exist in 'UnknownEnum'
+
+Error : gml_Object_obj_enemy_bee_fake2_Step_0(121) : enum reference 'Value_0' does not exist in 'UnknownEnum'
+
+Error : gml_Object_obj_enemy_bee_fake2_Step_0(127) : enum reference 'Value_0' does not exist in 'UnknownEnum'
+
+Error : gml_Object_obj_enemy_bee_fake2_Step_0(130) : enum reference 'Value_0' does not exist in 'UnknownEnum'
+
+Error : gml_Object_obj_enemy_bee_fake2_Step_0(137) : enum reference 'Value_15' does not exist in 'UnknownEnum'
+
+Error : gml_Object_obj_enemy_bee_fake2_Step_0(143) : enum reference 'Value_9' does not exist in 'UnknownEnum'
+
+Error : gml_Object_obj_enemy_bee_fake2_Step_0(146) : enum reference 'Value_11' does not exist in 'UnknownEnum'
+
+Error : gml_Object_obj_enemy_bee_fake2_Step_0(155) : enum reference 'Value_12' does not exist in 'UnknownEnum'
+
+Error : gml_Object_obj_enemy_bee_fake2_Step_0(158) : enum reference 'Value_15' does not exist in 'UnknownEnum'
+
+Error : gml_Object_obj_enemy_bee_fake2_Step_0(66) : enum reference 'Value_0' does not exist in 'UnknownEnum'
+
+Error : gml_Object_obj_enemy_bee_fake2_Step_0(86) : enum reference 'Value_11' does not exist in 'UnknownEnum'
+
+Error : gml_Object_obj_enemy_bee_fake2_Step_0(100) : enum reference 'Value_0' does not exist in 'UnknownEnum'
+
+Error : gml_Object_obj_enemy_bee_fake2_Step_0(105) : enum reference 'Value_0' does not exist in 'UnknownEnum'
+
+Error : gml_Object_obj_enemy_bee_fake2_Step_0(117) : enum reference 'Value_0' does not exist in 'UnknownEnum'
+
+Error : gml_Object_obj_enemy_bee_fake2_Step_0(121) : enum reference 'Value_0' does not exist in 'UnknownEnum'
+
+Error : gml_Object_obj_enemy_bee_fake2_Step_0(127) : enum reference 'Value_0' does not exist in 'UnknownEnum'
+
+Error : gml_Object_obj_enemy_bee_fake2_Step_0(130) : enum reference 'Value_0' does not exist in 'UnknownEnum'
+
+Error : gml_Object_obj_enemy_bee_fake2_Step_0(137) : enum reference 'Value_15' does not exist in 'UnknownEnum'
+
+Error : gml_Object_obj_enemy_bee_fake2_Step_0(143) : enum reference 'Value_9' does not exist in 'UnknownEnum'
+
+Error : gml_Object_obj_enemy_bee_fake2_Step_0(146) : enum reference 'Value_11' does not exist in 'UnknownEnum'
+[... excerpt elided ...]
+Writing Chunk... EXTN size ... 0.00 MB
+Writing Chunk... SOND size ... 0.00 MB
+Writing Chunk... AGRP size ... 0.00 MB
+Writing Chunk... SPRT size ... 0.00 MB
+Writing Chunk... BGND size ... 2.24 MB
+Writing Chunk... PATH size ... 0.00 MB
+Writing Chunk... SCPT size ... 0.00 MB
+Writing Chunk... GLOB size ... 0.06 MB
+Writing Chunk... SHDR size ... 0.00 MB
+Writing Chunk... FONT size ... 0.00 MB
+Writing Chunk... TMLN size ... 0.00 MB
+Writing Chunk... OBJT size ... 0.00 MB
+Writing Chunk... FEDS size ... 0.61 MB
+Writing Chunk... ACRV size ... 0.00 MB
+Writing Chunk... SEQN size ... 0.00 MB
+Writing Chunk... TAGS size ... 0.00 MB
+Writing Chunk... ROOM size ... 0.00 MB
+Writing Chunk... UILR size ... 2.65 MB
+Writing Chunk... DAFL size ... 0.00 MB
+Writing Chunk... EMBI size ... 0.00 MB
+Writing Chunk... PSEM size ... 0.00 MB
+Writing Chunk... PSYS size ... 0.00 MB
+Writing Chunk... TPAGE size ... 0.00 MB
+Texture Group - Default
+Texture Group - __YY__0fallbacktexture.png_YYG_AUTO_GEN_TEX_GROUP_NAME_
+Writing Chunk... TGIN size ... 0.26 MB
+Writing Chunk... CODE size ... 0.01 MB
+Writing Chunk... VARI size ... 3.59 MB
+Writing Chunk... FUNC size ... 0.44 MB
+Writing Chunk... FEAT size ... 0.00 MB
+Writing Chunk... STRG size ... 0.00 MB
+Writing Chunk... TXTR size ... 0.77 MB
+0 Compressing texture... writing texture __yy__0fallbacktexture.png_yyg_auto_gen_tex_group_name__0.yytex... 
+1 Compressing texture... writing texture default_0.yytex... 
+2 Compressing texture... writing texture default_1.yytex... 
+3 Compressing texture... writing texture default_2.yytex... 
+4 Compressing texture... writing texture default_3.yytex... 
+5 Compressing texture... writing texture default_4.yytex... 
+6 Compressing texture... writing texture default_5.yytex... 
+7 Compressing texture... writing texture default_6.yytex... 
+8 Compressing texture... writing texture default_7.yytex... 
+9 Compressing texture... writing texture default_8.yytex... 
+10 Compressing texture... writing texture default_9.yytex... 
+11 Compressing texture... writing texture default_10.yytex... 
+Writing Chunk... AUDO size ... 3.48 MB
+Stats : GMA : Elapsed=17433.979
+Stats : GMA : sp=2860,au=325,bk=0,pt=4,sc=4884,sh=0,fo=0,tl=0,ob=1196,ro=661,da=0,ex=0,ma=6,fm=0x5000B29D6DFC2AB4
+/Users/Shared/GameMakerStudio2/Cache/runtimes/runtime-2024.14.2.255/bin/assetcompiler/osx/arm64/GMAssetCompiler.dll exited with non-zero status (1)

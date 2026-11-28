@@ -1,0 +1,147 @@
+Options: /Users/Shared/GameMakerStudio2/Cache/runtimes/runtime-2024.14.2.255/bin/platform_setting_defaults.json
+Options: /Users/fabzter/Library/Application Support/GameMakerStudio2/faboster_3390632/local_settings.json
+Setting up the Asset compiler
+Found Project Format 2
++++ GMSC serialisation:  SUCCESSFUL LOAD AND LINK TIME: 2829.715ms
+Success
+finished adding assets from /tmp/igor-spike/yyp-enumtest/void_stranger.yyp.
+Release build
+Options: /tmp/igor-spike/cache/PlatformOptions.json
+homedir : /Users/fabzter
+remote_install_path : /Users/fabzter/gamemakerstudio2/GM_MAC/void_stranger
+Options: /tmp/igor-spike/cache/ExtensionOptions.json
+PlatformOptions
+Looking for built-in fallback image in /Users/Shared/GameMakerStudio2/Cache/runtimes/runtime-2024.14.2.255/bin/BuiltinImages
+Compile Constants...finished.
+Remove DnD...finished.
+Compile Scripts...finished.
+Compile Rooms...finished..... 0 CC empty
+Compile UI Layers...finished..... 0 CC empty
+Compile Objects...finished.... 0 empty events
+Compile Timelines...finished.
+Compile Triggers...finished.
+Compile Extensions...finished.
+Global scripts...finished.
+collapsing enums.
+Final Compile...Final Compile finished.
+Saving IFF file... /tmp/igor-spike/game.zip
+Writing Chunk... GEN8 size ... -0.00 MB
+option_game_speed=60
+Writing Chunk... OPTN size ... 0.00 MB
+Writing Chunk... LANG size ... 0.00 MB
+Writing Chunk... EXTN size ... 0.00 MB
+Writing Chunk... SOND size ... 0.00 MB
+Writing Chunk... AGRP size ... 0.01 MB
+Writing Chunk... SPRT size ... 0.00 MB
+Writing Chunk... BGND size ... 2.24 MB
+Writing Chunk... PATH size ... 0.00 MB
+Writing Chunk... SCPT size ... 0.00 MB
+Writing Chunk... GLOB size ... 0.06 MB
+Writing Chunk... SHDR size ... 0.00 MB
+Writing Chunk... FONT size ... 0.00 MB
+Writing Chunk... TMLN size ... 0.00 MB
+Writing Chunk... OBJT size ... 0.00 MB
+Writing Chunk... FEDS size ... 0.61 MB
+Writing Chunk... ACRV size ... 0.00 MB
+Writing Chunk... SEQN size ... 0.00 MB
+Writing Chunk... TAGS size ... 0.00 MB
+Writing Chunk... ROOM size ... 0.00 MB
+Writing Chunk... UILR size ... 2.65 MB
+Writing Chunk... DAFL size ... 0.00 MB
+Writing Chunk... EMBI size ... 0.00 MB
+Writing Chunk... PSEM size ... 0.00 MB
+Writing Chunk... PSYS size ... 0.00 MB
+Writing Chunk... TPAGE size ... 0.00 MB
+Texture Group - __YY__0fallbacktexture.png_YYG_AUTO_GEN_TEX_GROUP_NAME_
+Texture Group - Default
+Writing Chunk... TGIN size ... 0.26 MB
+Writing Chunk... CODE size ... 0.01 MB
+Writing Chunk... VARI size ... 3.59 MB
+Writing Chunk... FUNC size ... 0.44 MB
+Writing Chunk... FEAT size ... 0.00 MB
+Writing Chunk... STRG size ... 0.00 MB
+Writing Chunk... TXTR size ... 0.78 MB
+0 Compressing texture... writing texture __yy__0fallbacktexture.png_yyg_auto_gen_tex_group_name__0.yytex... 
+1 Compressing texture... writing texture default_0.yytex... 
+2 Compressing texture... writing texture default_1.yytex... 
+3 Compressing texture... writing texture default_2.yytex... 
+4 Compressing texture... writing texture default_3.yytex... 
+5 Compressing texture... writing texture default_4.yytex... 
+6 Compressing texture... writing texture default_5.yytex... 
+7 Compressing texture... writing texture default_6.yytex... 
+8 Compressing texture... writing texture default_7.yytex... 
+9 Compressing texture... writing texture default_8.yytex... 
+10 Compressing texture... writing texture default_9.yytex... 
+11 Compressing texture... writing texture default_10.yytex... 
+Writing Chunk... AUDO size ... 3.48 MB
+Writing Audio Group 'audiogroup_music'
+Writing Audio Group 'audiogroup_soundeffects'
+Stats : GMA : Elapsed=70496.654
+Stats : GMA : sp=2860,au=325,bk=0,pt=4,sc=4884,sh=0,fo=0,tl=0,ob=1196,ro=661,da=0,ex=0,ma=6,fm=0x5000B29D6DFC2AB4
+DoSplash
+${base_options_dir}/mac/splash/splash.png
+DoInstallerBackground
+${base_options_dir}/mac/splash/installer_background.png
+IsMacConnected
+InstallApplicationOvenOnMac
+
+
+DONE
+InstallRunnerOnMac
+
+
+CreateMacExecutable
+2026-11-28 10:07:39.089 Application Oven[86359:25571228] The folder “Provisioning Profiles” doesn’t exist.
+2026-11-28 10:07:39.089 Application Oven[86359:25571228] Temporary directory is /var/folders/vm/tn_yl921169f6wxhx0h119th0000gn/T/App-Oven.gRtJpT
+2026-11-28 10:07:39.089 Application Oven[86359:25571228] /usr/bin/unzip -o /Users/fabzter/gamemakerstudio2/GM_MAC/void_stranger/void_stranger -d /var/folders/vm/tn_yl921169f6wxhx0h119th0000gn/T/App-Oven.gRtJpT/GMSzip
+2026-11-28 10:07:49.695 Application Oven[86359:25571228] Archive:  /Users/fabzter/gamemakerstudio2/GM_MAC/void_stranger/void_stranger.zip
+  inflating: /var/folders/vm/tn_yl921169f6wxhx0h119th0000gn/T/App-Oven.gRtJpT/GMSzip/assets/game.ios  
+  inflating: /var/folders/vm/tn_yl921169f6wxhx0h119th0000gn/T/App-Oven.gRtJpT/GMSzip/assets/options.ini  
+  inflating: /var/folders/vm/tn_yl921169f6wxhx0h119th0000gn/T/App-Oven.gRtJpT/GMSzip/assets/splash.png  
+  inflating: /var/folders/vm/tn_yl921169f6wxhx0h119th0000gn/T/App-Oven.gRtJpT/GMSzip/assets/audiogroup_music.dat  
+  inflating: /var/folders/vm/tn_yl921169f6wxhx0h119th0000gn/T/App-Oven.gRtJpT/GMSzip/assets/audiogroup_soundeffects.dat  
+2026-11-28 10:07:49.700 Application Oven[86359:25571228] “splash.png” couldn’t be copied to “Resources” because an item with the same name already exists.
+2026-11-28 10:07:49.701 Application Oven[86359:25571228] /usr/bin/defaults write /var/folders/vm/tn_yl921169f6wxhx0h119th0000gn/T/App-Oven.gRtJpT/runner.app/Contents/Info CFBundleIdentifier com.voidstranger.recomp
+2026-11-28 10:07:49.710 Application Oven[86359:25571228] /usr/bin/defaults write /var/folders/vm/tn_yl921169f6wxhx0h119th0000gn/T/App-Oven.gRtJpT/runner.app/Contents/Info LSApplicationCategoryType public.app-category.games
+2026-11-28 10:07:49.716 Application Oven[86359:25571228] /usr/bin/defaults write /var/folders/vm/tn_yl921169f6wxhx0h119th0000gn/T/App-Oven.gRtJpT/runner.app/Contents/Info CFBundleShortVersionString 1.1.3
+2026-11-28 10:07:49.721 Application Oven[86359:25571228] /usr/bin/defaults write /var/folders/vm/tn_yl921169f6wxhx0h119th0000gn/T/App-Oven.gRtJpT/runner.app/Contents/Info CFBundleVersion 1.1.3
+2026-11-28 10:07:49.727 Application Oven[86359:25571228] /usr/bin/defaults write /var/folders/vm/tn_yl921169f6wxhx0h119th0000gn/T/App-Oven.gRtJpT/runner.app/Contents/Info CFBundleDisplayName Void Stranger
+2026-11-28 10:07:49.733 Application Oven[86359:25571228] /usr/bin/defaults write /var/folders/vm/tn_yl921169f6wxhx0h119th0000gn/T/App-Oven.gRtJpT/runner.app/Contents/Info NSHumanReadableCopyright "'(c) 2022 YoYo Games Ltd.'"
+2026-11-28 10:07:49.739 Application Oven[86359:25571228] /bin/chmod 644 /var/folders/vm/tn_yl921169f6wxhx0h119th0000gn/T/App-Oven.gRtJpT/runner.app/Contents/Info.plist
+2026-11-28 10:07:49.741 Application Oven[86359:25571228] Scaling image to size 1024 saving to file /var/folders/vm/tn_yl921169f6wxhx0h119th0000gn/T/App-Oven.gRtJpT/Icon.iconset/icon_512x512@2x.png
+2026-11-28 10:07:49.762 Application Oven[86359:25571228] Scaling image to size 512 saving to file /var/folders/vm/tn_yl921169f6wxhx0h119th0000gn/T/App-Oven.gRtJpT/Icon.iconset/icon_512x512.png
+2026-11-28 10:07:49.772 Application Oven[86359:25571228] Scaling image to size 512 saving to file /var/folders/vm/tn_yl921169f6wxhx0h119th0000gn/T/App-Oven.gRtJpT/Icon.iconset/icon_256x256@2x.png
+2026-11-28 10:07:49.775 Application Oven[86359:25571228] Scaling image to size 256 saving to file /var/folders/vm/tn_yl921169f6wxhx0h119th0000gn/T/App-Oven.gRtJpT/Icon.iconset/icon_256x256.png
+2026-11-28 10:07:49.782 Application Oven[86359:25571228] Scaling image to size 256 saving to file /var/folders/vm/tn_yl921169f6wxhx0h119th0000gn/T/App-Oven.gRtJpT/Icon.iconset/icon_128x128@2x.png
+2026-11-28 10:07:49.783 Application Oven[86359:25571228] Scaling image to size 128 saving to file /var/folders/vm/tn_yl921169f6wxhx0h119th0000gn/T/App-Oven.gRtJpT/Icon.iconset/icon_128x128.png
+2026-11-28 10:07:49.787 Application Oven[86359:25571228] Scaling image to size 64 saving to file /var/folders/vm/tn_yl921169f6wxhx0h119th0000gn/T/App-Oven.gRtJpT/Icon.iconset/icon_32x32@2x.png
+2026-11-28 10:07:49.791 Application Oven[86359:25571228] Scaling image to size 32 saving to file /var/folders/vm/tn_yl921169f6wxhx0h119th0000gn/T/App-Oven.gRtJpT/Icon.iconset/icon_32x32.png
+2026-11-28 10:07:49.794 Application Oven[86359:25571228] Scaling image to size 32 saving to file /var/folders/vm/tn_yl921169f6wxhx0h119th0000gn/T/App-Oven.gRtJpT/Icon.iconset/icon_16x16@2x.png
+2026-11-28 10:07:49.795 Application Oven[86359:25571228] Scaling image to size 16 saving to file /var/folders/vm/tn_yl921169f6wxhx0h119th0000gn/T/App-Oven.gRtJpT/Icon.iconset/icon_16x16.png
+2026-11-28 10:07:49.798 Application Oven[86359:25571228] /usr/bin/iconutil -c icns -o /var/folders/vm/tn_yl921169f6wxhx0h119th0000gn/T/App-Oven.gRtJpT/runner.app/Contents/Resources/icon.icns /var/folders/vm/tn_yl921169f6wxhx0h119th0000gn/T/App-Oven.gRtJpT/Icon.iconset
+2026-11-28 10:07:49.833 Application Oven[86359:25571228] Finished converting icons
+
+
+App Oven Result: 0
+CopyAPPFromMacTo
+Igor Debug: ~/gamemakerstudio2/GM_MAC/void_stranger
+Igor Debug: Void Stranger
+Debug Igor: installzipshpath: /Users/Shared/GameMakerStudio2/Cache/runtimes/runtime-2024.14.2.255/mac/zip_app.sh
+
+
+
+
+
+
+System.ArgumentException: The value cannot be an empty string. (Parameter 'destFileName')
+   at System.ArgumentException.ThrowNullOrEmptyException(String argument, String paramName)
+   at System.IO.File.Copy(String sourceFileName, String destFileName, Boolean overwrite)
+   at Igor.LocalSSH.pscp_from_host(String workingFolder, String inputfile, String outputfile)
+   at Igor.MacUtils.CopyAPPFromMacTo(String workingFolder, String outputFolder, String _fname, YYDictionary`2 PlatformOptions, String password, Boolean isZip, String targetAppName)
+   at Igor.Builders.Mac.VMAppBuilder.FinalisePackage(PackageType packageType)
+   at Igor.Builders.Mac.VMAppBuilder.Package(PackageType packageType, YYDictionary`2 platformOptions, String remoteInstallDirectory, String password, BaseTargetBuilder _builder)
+   at Igor.MacBuilder.Package(PackageType packageType)
+   at Igor.MacBuilder.PackageZip()
+   at System.RuntimeMethodHandle.InvokeMethod(Object target, Void** arguments, Signature sig, Boolean isConstructor)
+   at System.Reflection.MethodBaseInvoker.InvokeWithNoArgs(Object obj, BindingFlags invokeAttr)
+Igor complete.

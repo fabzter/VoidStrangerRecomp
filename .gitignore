@@ -10,6 +10,8 @@ out/
 yyp/
 .worktrees/
 *.log
+# test fixtures are committed data, not noise logs
+!tools/tests/fixtures/*.log
 .DS_Store
 original
 decompiled
