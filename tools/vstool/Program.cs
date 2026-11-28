@@ -79,12 +79,21 @@ usage:
     audiogroup/csv companions. Entries that fail keep donor bytecode
     (""bytecode-pinned""); details in <outdir>/rebuild-report.json.
 
+    The donor (and present companions) are sha256-verified against
+    SHA256SUMS.txt next to the donor BEFORE loading — verification failure
+    aborts the rebuild. Use --skip-donor-verify only for experiments.
+
     options:
       --limit N       only recompile the first N root entries
       --strategy      'per-entry' (default): canonical UTMT pattern, one
-                      CompileGroup reused across single-entry compiles
+                      CompileGroup reused across single-entry compiles,
+                      recreated after any failure (contamination isolation)
                       'batch': compile all entries in one CompileGroup
       --no-recompile  pure load+save round trip (isolates IO fidelity)
+      --skip-donor-verify    bypass sha256 donor verification (experiments only)
+      --inject-fault-index N test hook: replace the Nth processed root entry's GML
+                      with un-compilable garbage to prove the pinned-fallback
+                      path (per-entry strategy only)
 
   vstool help
 

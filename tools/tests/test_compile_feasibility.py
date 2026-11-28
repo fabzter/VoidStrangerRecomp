@@ -54,6 +54,53 @@ EXIT_FRAME = 5100
 SEED = 1337
 
 
+def verify_donor_sha256(donor_dir):
+    """Fail-closed donor integrity preflight: verify data.win (and any other
+    file present in the donor dir that SHA256SUMS.txt pins) against the checksums
+    shipped next to the donor. Returns list of verified filenames. Raises on any
+    discrepancy — the behavioral comparison is meaningless against an impostor baseline."""
+    import hashlib
+    sums_path = os.path.join(donor_dir, "SHA256SUMS.txt")
+    if not os.path.exists(sums_path):
+        raise FileNotFoundError(f"SHA256SUMS.txt not found next to donor: {sums_path}")
+    expected = {}
+    for line in open(sums_path):
+        line = line.strip()
+        if not line:
+            continue
+        parts = line.split()
+        if len(parts) >= 2 and len(parts[0]) == 64:
+            filename = parts[-1].lstrip("*")
+            expected[filename] = parts[0].lower()
+    if "data.win" not in expected:
+        raise ValueError(f"SHA256SUMS.txt has no data.win entry: {sums_path}")
+
+    def sha256_of(path):
+        h = hashlib.sha256()
+        with open(path, "rb") as f:
+            for chunk in iter(lambda: f.read(1 << 20), b""):
+                h.update(chunk)
+        return h.hexdigest()
+
+    verified = []
+    mismatches = []
+    # data.win is mandatory; every other pinned file present in the donor dir is
+    # verified too (corrupt audiogroups/csv would silently break behavioral equality).
+    for filename, want in sorted(expected.items()):
+        fpath = os.path.join(donor_dir, filename)
+        if not os.path.exists(fpath):
+            continue  # absent extras (options.ini, readme...) are not harness inputs
+        got = sha256_of(fpath)
+        if got != want:
+            mismatches.append(f"{filename}: expected {want}, got {got}")
+        else:
+            verified.append(filename)
+    if mismatches:
+        raise ValueError("donor sha256 mismatch — refusing to compare against an unverified baseline: "
+                         + "; ".join(mismatches))
+    return verified
+
+
 def run_playback(datawin_dir, label, workdir):
     """Run butterscotch input playback headless. Returns (log_path, dump_path, save_dir)."""
     save_dir = tempfile.mkdtemp(prefix=f"bt-save-{label}-", dir=workdir)
@@ -231,6 +278,17 @@ def main():
             print(f"HARNESS ERROR: missing {what}: {path}", file=sys.stderr)
             return 2
 
+    # Donor integrity preflight (fail closed): the original IS the behavioral
+    # baseline — if it is not the pinned original, every comparison downstream
+    # is meaningless. Verified against SHA256SUMS.txt next to the donor, same
+    # enforcement as vstool rebuild's donor gate.
+    try:
+        verified = verify_donor_sha256(DONOR_DIR)
+        print(f"donor sha256 verified: {', '.join(verified)}")
+    except Exception as ex:
+        print(f"HARNESS ERROR: donor verification failed: {ex}", file=sys.stderr)
+        return 2
+
     workdir = args.workdir or tempfile.mkdtemp(prefix="feasibility-")
     os.makedirs(workdir, exist_ok=True)
     print(f"workdir: {workdir}")
@@ -320,13 +378,23 @@ def main():
         failures.append(f"room segment count differs: {len(segs_o)} vs {len(segs_r)}")
 
     # --- frame dump comparison ---
-    equal, summary = compare_dumps(dump_orig, dump_reb)
-    if equal is True:
-        evidence.append(f"frame-{EXIT_FRAME - 1} full-state dumps identical after method-ref normalization")
-    elif equal is False:
-        failures.append(f"FRAME DUMP DIVERGENCE at frame {EXIT_FRAME - 1}:\n{summary}")
+    # Missing dumps are a FAILURE, not skipped evidence: the state-deep check is
+    # half the proof. A run that completes without writing its dump means the
+    # dump mechanism or the run itself is broken — passing on logs alone would
+    # silently gut the harness (carried-over Task-2 review finding).
+    missing_dumps = [p for p, side in ((dump_orig, "orig"), (dump_reb, "rebuilt")) if not os.path.exists(p)]
+    if missing_dumps:
+        failures.append(f"FRAME DUMPS MISSING (state comparison impossible): {missing_dumps}")
     else:
-        evidence.append(f"frame dump comparison skipped: {summary}")
+        equal, summary = compare_dumps(dump_orig, dump_reb)
+        if equal is True:
+            evidence.append(f"frame-{EXIT_FRAME - 1} full-state dumps identical after method-ref normalization")
+        elif equal is False:
+            failures.append(f"FRAME DUMP DIVERGENCE at frame {EXIT_FRAME - 1}:\n{summary}")
+        else:
+            # compare_dumps returning None with both files present cannot happen;
+            # if it ever does, that is harness breakage — fail, don't skip.
+            failures.append(f"frame dump comparison indeterminate: {summary}")
 
     # --- save files written (game persistence works) ---
     for side in ("orig", "rebuilt"):

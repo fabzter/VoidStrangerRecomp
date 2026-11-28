@@ -17,6 +17,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Security.Cryptography;
 using System.Text.Json;
 using Underanalyzer.Decompiler;
 using UndertaleModLib;
@@ -43,6 +44,21 @@ namespace vstool
         {
             var options = ParseArgs(args);
             var stopwatch = Stopwatch.StartNew();
+
+            // Donor integrity gate (fail closed): verify the donor data.win and
+            // every present companion against SHA256SUMS.txt next to the donor
+            // BEFORE any bytes are consumed. A wrong donor silently poisoning a
+            // rebuild is the worst possible input error — refuse instead.
+            bool donorVerified = false;
+            if (!options.SkipDonorVerify)
+            {
+                VerifyDonorSha256(options.DataWinPath);
+                donorVerified = true;
+            }
+            else
+            {
+                Console.Error.WriteLine("rebuild: WARNING --skip-donor-verify set; donor sha256 NOT verified");
+            }
 
             Directory.CreateDirectory(options.OutDir);
             string reportPath = Path.Combine(options.OutDir, "rebuild-report.json");
@@ -103,7 +119,7 @@ namespace vstool
                 }
                 else
                 {
-                    (recompiled, pinned) = RecompilePerEntry(roots, data, globalContext, decompileSettings, Journal);
+                    (recompiled, pinned) = RecompilePerEntry(roots, data, globalContext, decompileSettings, Journal, options.InjectFaultIndex);
                 }
             }
             else
@@ -144,6 +160,7 @@ namespace vstool
                 Pinned = pinned.Select(p => new PinnedEntry { Entry = p.entry, Error = p.error }).ToList(),
                 NoRecompile = options.NoRecompile,
                 Strategy = options.Strategy,
+                DonorSha256Verified = donorVerified,
                 DonorSizeBytes = new FileInfo(options.DataWinPath).Length,
                 OutputSizeBytes = new FileInfo(outputDataWin).Length,
                 CompanionsCopied = companions,
@@ -165,7 +182,8 @@ namespace vstool
             UndertaleData data,
             GlobalDecompileContext globalContext,
             IDecompileSettings decompileSettings,
-            Action<string, string, string?> journal)
+            Action<string, string, string?> journal,
+            int? injectFaultIndex)
         {
             var pinned = new List<(string, string)>();
             int recompiled = 0;
@@ -174,6 +192,14 @@ namespace vstool
             // One CompileGroup reused across entries with PersistLinkingLookups —
             // the canonical CheckDecompiler.csx pattern. Failed entries keep
             // donor bytecode (compile of a single entry is all-or-nothing).
+            // CONTAMINATION RULE: after ANY compile failure (exception or
+            // unsuccessful result) the CompileGroup is discarded and recreated.
+            // CompileGroup apply-on-failure semantics are not exhaustively
+            // verified (a failed single-entry compile may leave a partial queue
+            // or poisoned linking lookups inside the group); reusing it would
+            // let one bad entry contaminate its neighbors' compiles. Recreation
+            // is cheap, and pinned-fallback isolation is proven by
+            // tools/tests/test_rebuild_pinned_fallback.py.
             var group = NewCompileGroup(data, globalContext);
             group.PersistLinkingLookups = true;
 
@@ -190,6 +216,15 @@ namespace vstool
                 }
                 else
                 {
+                    // Test-only hook: replace this entry's GML with guaranteed
+                    // un-compilable garbage so the pinned-fallback path can be
+                    // exercised deterministically (--inject-fault-index N).
+                    if (injectFaultIndex.HasValue && processed - 1 == injectFaultIndex.Value)
+                    {
+                        gml = "// INJECTED FAULT (vstool --inject-fault-index)\nif (";  // unterminated construct: guaranteed parse error
+                        journal(name, "fault-injected", null);
+                    }
+
                     group.QueueCodeReplace(code, gml);
                     CompileResult result;
                     try
@@ -200,6 +235,8 @@ namespace vstool
                     {
                         pinned.Add((name, "compile exception: " + ex.Message));
                         journal(name, "pinned-compile-failed", "exception: " + ex.Message);
+                        group = NewCompileGroup(data, globalContext);
+                        group.PersistLinkingLookups = true;
                         ReportProgress(processed, roots.Count);
                         continue;
                     }
@@ -214,6 +251,8 @@ namespace vstool
                         string error = FirstErrorFor(result, code) ?? "compile failed (no entry-specific diagnostic)";
                         pinned.Add((name, error));
                         journal(name, "pinned-compile-failed", error);
+                        group = NewCompileGroup(data, globalContext);
+                        group.PersistLinkingLookups = true;
                     }
                 }
 
@@ -299,6 +338,70 @@ namespace vstool
             return (recompiled, pinned);
         }
 
+        // Verify the donor data.win (and every companion file present in the donor
+        // directory) against SHA256SUMS.txt sitting next to the donor. Fail closed:
+        // missing sums file, missing data.win entry, unreadable/mismatched hash or
+        // corrupt companion all throw UsageException before any input is consumed.
+        private static void VerifyDonorSha256(string dataWinPath)
+        {
+            string donorDir = Path.GetDirectoryName(dataWinPath) ?? ".";
+            string sumsPath = Path.Combine(donorDir, "SHA256SUMS.txt");
+            if (!File.Exists(sumsPath))
+                throw new UsageException($"donor verification failed: SHA256SUMS.txt not found next to donor ({sumsPath}). " +
+                    "Refusing to rebuild from an unverified donor. (--skip-donor-verify to bypass, at your own risk)");
+
+            var expected = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (string line in File.ReadAllLines(sumsPath))
+            {
+                string trimmed = line.Trim();
+                if (trimmed.Length == 0)
+                    continue;
+                // Coreutils format: "<64-hex>  <filename>" (two spaces, or ' *' for binary mode)
+                var match = System.Text.RegularExpressions.Regex.Match(trimmed, @"^([0-9a-fA-F]{64})[ \*]+(.+)$");
+                if (!match.Success)
+                    continue;
+                expected[match.Groups[2].Value.Trim()] = match.Groups[1].Value.ToLowerInvariant();
+            }
+
+            if (!expected.TryGetValue("data.win", out string? expectedHash))
+                throw new UsageException($"donor verification failed: SHA256SUMS.txt has no data.win entry ({sumsPath})");
+
+            string actual = Sha256Hex(dataWinPath);
+            if (!string.Equals(actual, expectedHash, StringComparison.Ordinal))
+                throw new UsageException($"donor verification failed: data.win sha256 mismatch — expected {expectedHash}, got {actual}. " +
+                    "Refusing to rebuild from a donor that is not the pinned original. (--skip-donor-verify to bypass, at your own risk)");
+            Console.Error.WriteLine($"rebuild: donor data.win sha256 verified ({actual.Substring(0, 16)}...)");
+
+            // Companions that exist in the donor dir and have a sums entry are
+            // verified too — a corrupt audiogroup would produce a broken game
+            // with a green-looking report. Absent companions are not an error
+            // (the copy step already treats them as optional).
+            foreach (string companion in CompanionFiles)
+            {
+                string companionPath = Path.Combine(donorDir, companion);
+                if (!File.Exists(companionPath))
+                    continue;
+                if (!expected.TryGetValue(companion, out string? expectedCompanion))
+                {
+                    Console.Error.WriteLine($"rebuild: WARNING no sha256 entry for present companion {companion}; unverified");
+                    continue;
+                }
+                string actualCompanion = Sha256Hex(companionPath);
+                if (!string.Equals(actualCompanion, expectedCompanion, StringComparison.Ordinal))
+                    throw new UsageException($"donor verification failed: companion {companion} sha256 mismatch — " +
+                        $"expected {expectedCompanion}, got {actualCompanion}");
+                Console.Error.WriteLine($"rebuild: companion {companion} sha256 verified");
+            }
+        }
+
+        private static string Sha256Hex(string path)
+        {
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+            using var sha = SHA256.Create();
+            byte[] hash = sha.ComputeHash(stream);
+            return Convert.ToHexString(hash).ToLowerInvariant();
+        }
+
         private static CompileGroup NewCompileGroup(UndertaleData data, GlobalDecompileContext globalContext)
         {
             globalContext.PrepareForCompilation();
@@ -369,6 +472,8 @@ namespace vstool
             public int? Limit;
             public string Strategy = "per-entry";
             public bool NoRecompile;
+            public bool SkipDonorVerify;
+            public int? InjectFaultIndex;
         }
 
         private static Options ParseArgs(string[] args)
@@ -377,6 +482,8 @@ namespace vstool
             int? limit = null;
             string strategy = "per-entry";
             bool noRecompile = false;
+            bool skipDonorVerify = false;
+            int? injectFaultIndex = null;
 
             for (int i = 0; i < args.Length; i++)
             {
@@ -398,6 +505,14 @@ namespace vstool
                     case "--no-recompile":
                         noRecompile = true;
                         break;
+                    case "--skip-donor-verify":
+                        skipDonorVerify = true;
+                        break;
+                    case "--inject-fault-index":
+                        if (++i >= args.Length || !int.TryParse(args[i], out int fi) || fi < 0)
+                            throw new UsageException("--inject-fault-index requires a non-negative integer");
+                        injectFaultIndex = fi;
+                        break;
                     default:
                         if (arg.StartsWith("--"))
                             throw new UsageException($"unknown flag '{arg}'");
@@ -408,6 +523,12 @@ namespace vstool
 
             if (positional.Count != 2)
                 throw new UsageException("rebuild requires exactly <donor data.win> and <outdir>");
+
+            if (injectFaultIndex.HasValue && noRecompile)
+                throw new UsageException("--inject-fault-index is meaningless with --no-recompile");
+            if (injectFaultIndex.HasValue && strategy == "batch")
+                throw new UsageException("--inject-fault-index is implemented for the per-entry strategy only " +
+                    "(batch compiles the corpus in one CompileGroup — a single bad entry cannot pin in isolation)");
 
             string dataWin = Path.GetFullPath(positional[0]);
             if (!File.Exists(dataWin))
@@ -420,6 +541,8 @@ namespace vstool
                 Limit = limit,
                 Strategy = strategy,
                 NoRecompile = noRecompile,
+                SkipDonorVerify = skipDonorVerify,
+                InjectFaultIndex = injectFaultIndex,
             };
         }
 
@@ -448,6 +571,9 @@ namespace vstool
 
             [System.Text.Json.Serialization.JsonPropertyName("strategy")]
             public required string Strategy { get; set; }
+
+            [System.Text.Json.Serialization.JsonPropertyName("donorSha256Verified")]
+            public bool DonorSha256Verified { get; set; }
 
             [System.Text.Json.Serialization.JsonPropertyName("donorSizeBytes")]
             public long DonorSizeBytes { get; set; }
