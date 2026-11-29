@@ -59,12 +59,28 @@ import json
 import os
 import re
 import sys
+import tempfile
+import shutil
+import atexit
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.join(REPO, "tools", "yypgen"))
 
 TREE = os.path.join(REPO, "tree")
-YYP = os.path.join(REPO, "yyp")
+# final-fixwave M3: scratch outdir — the suite must NEVER regenerate the
+# shared repo yyp/ directory in place (a concurrent compile reading yyp/ mid-
+# regeneration would consume corrupted input; the rule was documented but
+# unenforced). generate.build(outdir=...) is parameterized for exactly this.
+# Set YYPGEN_TEST_KEEP=1 to keep the scratch tree for debugging.
+YYP = tempfile.mkdtemp(prefix="yypgen-assets2-test-")
+
+def _cleanup_scratch_yyp():
+    if os.environ.get("YYPGEN_TEST_KEEP"):
+        print("scratch yyp outdir kept: " + YYP)
+        return
+    shutil.rmtree(YYP, ignore_errors=True)
+
+atexit.register(_cleanup_scratch_yyp)
 SDD = os.path.join(REPO, ".superpowers", "sdd", "2026-11-28-phase3-yyp-completion")
 
 
