@@ -227,9 +227,14 @@ root-caused and NOT behavioral:
 1. instance `depth` reads — a butterscotch harness artifact (upstream commit
    `04425ce` gates layer-depth assignment off for >= 2024.14 blobs; generated
    rooms provably carry correct depths; draw-order only, no logic impact);
-2. menu scroll-width — was the font-kerning generation gap, **fixed** in
-   T8-kerning (compiler transposes .yy kerning pairs; emission transposes;
-   79/79 pairs now exact in the compiled chunk).
+2. menu scroll-width — a cross-generation butterscotch FONT measurement
+   artifact on the 2024.14 blob, re-analyzed in T10: the kerning restoration
+   (79/79 pairs verified exact in the compiled chunk) left these widths
+   byte-identical, and the scroll strings measure in zero-kerning bitmap
+   fonts — kerning was never involved. The runner measures the
+   newer-serialization blob differently upstream (same family as the depth
+   gate). Display-only; the artifact's font data is independently verified
+   correct by `compare_assetsummary.py`.
 
 Host caveat: on this workstation the OMP bash watchdog kills long-running bash
 pipelines (exit 137) — `ide_diff.sh` cannot complete as one bash invocation
