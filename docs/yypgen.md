@@ -107,6 +107,13 @@ claims per dimension, so future readers know exactly what is and isn't proven:
 | Behavioral playback | **PASS with caveats** (11/12 dimensions) | room sequence, runtime errors, frame counts, save structure/content, settings — all identical over the 5800-frame suite. The frame-dump dimension's divergences are root-caused: (a) instance `depth` reads = **butterscotch harness artifact** (upstream 2024.14 depth gate, draw-order only, no logic impact), (b) menu scroll-width = a cross-generation butterscotch FONT **measurement artifact** on the 2024.14 blob — re-analyzed in T10 after the kerning restoration (79/79 pairs exact) left the widths byte-identical: the scroll strings measure in zero-kerning bitmap fonts, so kerning was never involved; the runner measures the newer-serialization blob differently upstream. Display-only, zero game-logic impact; the artifact's font data is independently verified correct by the UTMT comparator |
 | Steam | **stubbed inert** | 10/10 corpus steam symbols covered; 4 queries return false, 5 actions void — zero success-returning stubs |
 
+- **Runtime pin matters: `.256` not `.255`.** Runtime 2024.14.2.255 has a
+  macOS gamepad-axis normalization bug (YoYoGames/GameMaker-Bugs#13286):
+  stick axes report unsigned 0-1 centered at 0.5. This game's deadzone logic
+  reads the phantom 0.5,0.5 as a permanent southeast deflection, saturating
+  the down/right input counters so both directions go dead even for the
+  keyboard. Do not repin backwards.
+
 ## Gotchas the pipeline absorbs (and you should know)
 
 1. **Igor exit code 1 is normal.** The final pscp copy-back crashes Igor AFTER
