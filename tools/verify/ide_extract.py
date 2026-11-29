@@ -62,14 +62,20 @@ RUNTIME_ASSETS = ("voidstranger_data.csv", "options.ini")
 
 
 # Files larger than this are never deep-read from python: empirically pinned
-# 2026-11-28, ANY python process reading past ~670 MB of a large file on this
-# host dies to SIGKILL (exit 137) deterministically — python's ~25 MB RSS makes
-# it the jetsam victim under this machine's chronic memory pressure (32 GB RAM,
-# ~64 MB pages free at measurement time), while the system `shasum` (perl, ~5 MB
-# RSS) hashes the same 1.2 GB file in ~4 s. Big-file full digests therefore run
-# bash-side in ide_diff.sh; python records a first+last-1MB sample hash plus the
-# copy method, and the byte-identity of clone copies is structural (APFS
-# clonefile shares extents — there is no copied byte stream that could corrupt).
+# 2026-11-28, ANY python process reading past ~670 MB of a large file dies to
+# SIGKILL (exit 137) when run through the OMP bash harness. CORRECTED ROOT
+# CAUSE (task 8 completion findings — the jetsam/memory-pressure/dyld/env-var
+# theories were disproven by systematic bisect): the killer is the OMP bash
+# harness watchdog, which kills long-lived processes in probabilistic
+# ~0.4s-CPU windows (skill:omp-bash-137-long-lived-processes; env-var bisect,
+# malloc survival tests and F_NOCACHE probes all came back negative, and the
+# same deep-reads complete clean through the eval-python execution route).
+# The small-process design below stays regardless: it is correct in every
+# execution context — the tiny `shasum` binary hashes the same 1.2 GB file in
+# ~4 s with ~5 MB RSS, big-file full digests run bash-side in ide_diff.sh,
+# python records a first+last-1MB sample hash plus the copy method, and the
+# byte-identity of clone copies is structural (APFS clonefile shares extents
+# — there is no copied byte stream that could corrupt).
 BIG_FILE_THRESHOLD = 64 * 1024 * 1024
 SAMPLE_BYTES = 1 << 20
 
@@ -131,8 +137,9 @@ def copy_clonewise(src, dst):
         if proc.returncode == 0:
             return "clonefile"
         # plain system cp next: python-level copyfile of the 1.2 GB audiogroup
-        # deep-reads the bytes through a python process — jetsam bait on this
-        # host (see BIG_FILE_THRESHOLD); the small system binary survives.
+        # deep-reads the bytes through a python process — OMP-watchdog bait in
+        # a bash context (see BIG_FILE_THRESHOLD; corrected root cause — the
+        # watchdog, not jetsam). The small system binary survives.
         proc = subprocess.run(["cp", src, dst], capture_output=True)
         if proc.returncode == 0:
             return "cp"
@@ -183,8 +190,9 @@ def extract(source_dir, dest_dir):
         else:
             entry["sha256"] = sample_sha256_of(dst)
             entry["sha256_note"] = ("big file: first+last 1MiB sample only — python deep-reads "
-                                    "of big files die to this host's jetsam pathology; full "
-                                    "digest verification runs bash-side in ide_diff.sh")
+                                    "of big files die to the OMP bash watchdog (corrected root "
+                                    "cause, not jetsam — see BIG_FILE_THRESHOLD); full digest "
+                                    "verification runs bash-side in ide_diff.sh")
         report["files"].append(entry)
 
     copy_in(game_ios, "data.win")

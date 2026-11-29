@@ -94,12 +94,17 @@ cat "$OUT/extract.log"
 stage_log "  extraction rc=0 — chain-of-custody: $EXTRACT_DIR/extract-report.json"
 
 # ---------- stage 1b: big-file digest verification (bash-side) ----------
-# Python extraction intentionally records only a 1MiB head+tail sample hash for
-# big files (any python process deep-reading ~670MB+ dies to this host's jetsam
-# pathology, empirically pinned 2026-11-28 — the tiny shasum binary survives).
-# The full chain-of-custody therefore completes here, in bash: every big file's
-# SOURCE and EXTRACTED digests must match exactly (they are clonefile copies,
-# byte-identical by construction — this confirms it and pins the provenance).
+# Python extraction intentionally records only a 1MiB head+tail sample hash
+# for big files (any python process deep-reading ~670MB+ dies to SIGKILL in a
+# bash context — CORRECTED root cause: the OMP bash harness watchdog killing
+# long-lived processes in probabilistic ~0.4s-CPU windows, NOT host jetsam or
+# memory pressure as originally theorized; the jetsam/dyld/env-var theories
+# were systematically disproven 2026-11-28, see task-8-report.md and
+# skill:omp-bash-137-long-lived-processes — the tiny shasum binary survives).
+# The full chain-of-custody therefore completes here, in bash: every big
+# file's SOURCE and EXTRACTED digests must match exactly (they are clonefile
+# copies, byte-identical by construction — this confirms it and pins the
+# provenance).
 DIGEST_PROOF="$OUT/bigfile-digests.txt"
 : > "$DIGEST_PROOF"
 DIGEST_FAIL=0
