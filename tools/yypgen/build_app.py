@@ -121,6 +121,7 @@ def main(argv):
                         help="reuse the existing yyp/ tree instead of regenerating")
     args = parser.parse_args(argv[1:])
 
+    args.work = os.path.abspath(os.path.expanduser(args.work))
     os.makedirs(args.work, exist_ok=True)
     print("[build_app] pipeline start project=%s work=%s" % (args.project, args.work))
     sys.stdout.flush()
