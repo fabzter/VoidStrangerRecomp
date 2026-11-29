@@ -51,6 +51,12 @@ import subprocess
 import sys
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+# Machine-local fallback: the Igor pipeline installs its product into this
+# GameMaker user output dir (option_mac_output_dir under the building user's
+# home — hardcoded to this workstation; it is only the LAST-RESORT source for
+# resolve_default_source() when no fresh compile output exists under out/,
+# and ide_diff.sh accepts --source DIR for any other host). Never a correctness
+# input: extraction chain-of-custody records whatever path actually fed it.
 APP_RESOURCES = "/Users/fabzter/gamemakerstudio2/GM_MAC/void_stranger/Void Stranger.app/Contents/Resources"
 
 IFF_MAGIC = b"FORM"
@@ -163,11 +169,10 @@ def extract(source_dir, dest_dir):
 
     # asset root: where the .dat/csv/ini files live. In the compile output they
     # sit in the compile root (game.ios nests under assets/); in the installed
-    # app everything is flat in Resources/.
-    if os.path.dirname(game_ios) != source_dir:
-        asset_root = source_dir
-    else:
-        asset_root = source_dir
+    # app everything is flat in Resources/. Both layouts resolve to the
+    # caller-supplied source dir itself — the game.ios-dir fallback search in
+    # the per-file loop below covers the nested compile layout.
+    asset_root = source_dir
 
     os.makedirs(dest_dir, exist_ok=True)
     report = {"source_dir": os.path.abspath(source_dir),

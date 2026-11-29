@@ -26,7 +26,11 @@ Verifies tools/yypgen/tiles.py + its integration into generate.build():
 
 Plain-python asserts run as a script (test_enrichment.py conventions).
 Exit 0 = PASS, 1 = FAIL, 2 = harness error.
-Usage: python3 tools/tests/test_yypgen_tiles.py [--scratch DIR] [--keep]
+Usage: python3 tools/tests/test_yypgen_tiles.py
+
+NOTE: the integration half (C-F) regenerates yyp/ in place via
+generate.build(outdir=YYP) — see docs/yypgen.md for the shared-directory
+safety rules before running it next to a pipeline compile.
 """
 
 import json
@@ -151,7 +155,7 @@ def main():
     allempty = tiles.encode_tree_grid([[0] * 10 for _ in range(4)])
     check(tiles.decode_tree_grid(allempty, 10, 4) == [[0] * 10 for _ in range(4)],
           "A5b: all-empty grid round-trips (ideally one repeat pair)")
-    check(tiles.encode_tree_grid([[], []]) == [] or True, "A5c: degenerate input tolerated")
+    check(tiles.encode_tree_grid([[], []]) == [], "A5c: degenerate empty-rows input encodes to empty stream")
     # stream never straddles mid-count: every encode output decodes to exact length
     mixed = tiles.encode_tree_grid([[0, 1, 0, 1, 0, 1], [1, 0, 1, 0, 1, 0]])
     flatmix = [v for row in tiles.decode_tree_grid(mixed, 6, 2) for v in row]

@@ -26,7 +26,7 @@ Verifies tools/yypgen/bootcheck.py:
 
 Plain-python asserts run as a script (test_enrichment.py conventions).
 Exit 0 = PASS, 1 = FAIL, 2 = harness error.
-Usage: python3 tools/tests/test_yypgen_bootcheck.py [--scratch DIR] [--keep]
+Usage: python3 tools/tests/test_yypgen_bootcheck.py
 """
 
 import json

@@ -200,9 +200,10 @@ def main():
     # AUTHORED creation order — cross-layer and deliberate. The compiler
     # respects the .yy instanceCreationOrder verbatim (probe-proven), so
     # original-vs-compiled flat-order equality is a required invariant.
-    # ExportInstanceOrder.csx dumps carry gameObjectOrder per room; legacy
-    # ExportTileGrids.csx dumps do not — the section is skipped when absent
-    # in either input (never vacuously PASSes a present-but-divergent one).
+    # Both ExportInstanceOrder.csx and the T7-order-extended ExportTileGrids.csx
+    # carry gameObjectOrder per room; the section is skipped only for legacy or
+    # hand-made dumps lacking it in either input (never vacuously PASSes a
+    # present-but-divergent one).
     order_total = 0
     order_exact = 0
     order_mismatches = []
