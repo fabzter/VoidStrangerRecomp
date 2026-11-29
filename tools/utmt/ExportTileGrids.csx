@@ -121,7 +121,11 @@ foreach (var room in Data.Rooms)
             });
         }
     }
-    rooms.Add(new { name = N(room.Name), tileLayers, instanceLayers, backgroundLayers });
+    // T7-order: the flat serialized GameObjects order IS the authored
+    // instance creation order — cross-layer and compiler-respected. Carry it
+    // so compare_tilegrids.py can verify original-vs-compiled order equality.
+    var gameObjectOrder = room.GameObjects.Select(g => (int)g.InstanceID).ToList();
+    rooms.Add(new { name = N(room.Name), tileLayers, instanceLayers, backgroundLayers, gameObjectOrder });
 }
 
 File.WriteAllText(outPath, JsonSerializer.Serialize(new

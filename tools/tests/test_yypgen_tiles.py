@@ -32,7 +32,9 @@ Usage: python3 tools/tests/test_yypgen_tiles.py [--scratch DIR] [--keep]
 import json
 import os
 import re
+import subprocess
 import sys
+import tempfile
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.join(REPO, "tools", "yypgen"))
@@ -41,6 +43,7 @@ SCAFFOLD = os.path.join(REPO, "spikes", "splitgm-out")
 TREE = os.path.join(REPO, "tree")
 YYP = os.path.join(REPO, "yyp")
 FIXTURES = os.path.join(REPO, "tools", "tests", "fixtures")
+CMP_PATH = os.path.join(REPO, "tools", "verify", "compare_tilegrids.py")
 
 EMPTY = -2147483648
 
@@ -167,6 +170,11 @@ def main():
     # ---- C: room layer regeneration (full 661-room census) ------------
     rooms_dir = os.path.join(TREE, "rooms")
     room_files = sorted(f for f in os.listdir(rooms_dir) if f.endswith(".json"))
+    co_path_c5 = os.path.join(TREE, "roomcreationorder.json")
+    co_table = {}
+    if os.path.isfile(co_path_c5):
+        co_table = json.load(open(co_path_c5, encoding="utf-8")).get("rooms", {})
+    c5_flat_regressed = []
     n_rooms = 0
     bad_rooms = []
     tile_layers_total = 0
@@ -258,14 +266,25 @@ def main():
                 if yl.get("spriteId") is not None:
                     bad_rooms.append((room, "background spriteId should be null (T6 owns sprites)"))
 
-        # C5: instanceCreationOrder == flattened instance ids in layer order
+        # C5 (rewritten T7-order): the emitted instanceCreationOrder must
+        # NEVER regress to flat layer order where the authored creation
+        # order diverges from it — pre-fix generation did exactly that in
+        # 613/659 rooms. Where authored == flat, ico == flat trivially.
         flat = []
         for l in td["layers"]:
             if l["type"] == "Instances":
                 for inst in l["instances"]:
                     flat.append("inst_%08X" % inst["instanceId"])
         ico = [e.get("name") for e in yy.get("instanceCreationOrder", [])]
-        if ico != flat:
+        authored = co_table.get(room)
+        if authored is not None and flat:
+            authored_hex = ["inst_%08X" % i for i in authored]
+            if authored_hex != flat and ico == flat:
+                c5_flat_regressed.append(room)
+            if authored_hex == flat and ico != flat:
+                c5_flat_regressed.append(room + " (matching-order room scrambled)")
+        elif ico != flat:
+            # no table entry — the legacy fallback contract
             ico_bad.append(room)
 
     check(n_rooms == 661, "C0: all 661 tree rooms have a .yy in yyp (got %d)" % n_rooms)
@@ -283,9 +302,20 @@ def main():
           "flags exact (%d mismatches%s)" %
           (len(inst_id_mismatches), "" if not inst_id_mismatches
            else "; first: %s" % (inst_id_mismatches[0],)))
-    check(not ico_bad,
-          "C5: instanceCreationOrder == flattened layer order everywhere "
-          "(%d rooms off%s)" % (len(ico_bad), "" if not ico_bad else "; first: %s" % ico_bad[0]))
+    # C5 history: pre-T7-order this asserted instanceCreationOrder == flattened
+    # layer order. T7-order established flat order is a FALLBACK only — the
+    # authored creation order (tree/roomcreationorder.json) is the invariant,
+    # pinned census-wide in H2f. C5 now pins the anti-regression contract:
+    # no divergent room may emit flat order (that WAS the boot-killing bug),
+    # and matching-order rooms stay flat. Fails on pre-fix code by construction
+    # (pre-fix ico == flat everywhere -> all 613 divergent rooms regress).
+    check(not c5_flat_regressed and not ico_bad,
+          "C5: instanceCreationOrder never regresses to flat order in divergent "
+          "rooms; fallback exact where no authored order exists "
+          "(%d regressed, %d fallback-bad%s)"
+          % (len(c5_flat_regressed), len(ico_bad),
+             "" if not c5_flat_regressed and not ico_bad
+             else "; first: %s" % ((c5_flat_regressed or ico_bad)[0],)))
 
     # ---- D: tileset assets --------------------------------------------
     ts_dir = os.path.join(TREE, "tilesets")
@@ -469,13 +499,251 @@ def main():
                      if str(u.get("kind", "")).startswith("tile") or "tile" in str(u.get("kind", ""))]
     check(not tile_unmapped, "R3: zero tile-injection unmapped entries (%s)" % tile_unmapped[:2])
 
+
+    # ==================================================================
+    # H. instance creation order restoration (task T7-order)
+    #
+    # Original data.win serializes a per-room flat GameObjects list whose
+    # order is the AUTHORED creation order — cross-layer, deliberate
+    # (obj_game FIRST in rm_0), divergent from layer-concatenation in
+    # 613/659 instance-bearing rooms. The compiler respects the .yy
+    # instanceCreationOrder verbatim (probe-proven: reversed list ->
+    # reversed compiled GameObjects, cross-layer). Enrichment carries the
+    # authored order in tree/roomcreationorder.json; generation emits it.
+    # ==================================================================
+
+    # ---- H1: build_creation_order pure semantics ----
+    def h_tree_room(name, layers):
+        # tree shape: layers carry type/instances with integer instanceId
+        out = {"name": name, "layers": []}
+        for lname, depth, ids in layers:
+            out["layers"].append({
+                "type": "Instances", "name": lname, "depth": depth,
+                "instances": [
+                    {"instanceId": i, "objectName": "obj_x", "x": 0, "y": 0,
+                     "scaleX": 1, "scaleY": 1, "rotation": 0, "imageSpeed": 1,
+                     "imageIndex": 0, "color": 4294967295, "hasCreationCode": False}
+                    for i in ids]})
+        return out
+
+    # authored order crossing layers: ids [30,20] live in layer A, [10] in layer B
+    trm = h_tree_room("hroom", [("A", 100, [30, 20]), ("B", 200, [10])])
+    flat = tiles.flattened_instance_ids(trm)
+    check(flat == [30, 20, 10],
+          "H1a: flattened_instance_ids == layer concatenation (got %s)" % flat)
+    authored = [10, 30, 20]   # cross-layer scramble, same set
+    order = tiles.build_creation_order(trm, authored)
+    check(order == authored,
+          "H1b: authored creation order wins over flat layer order (%s)" % order)
+    order_flat = tiles.build_creation_order(trm, None)
+    check(order_flat == [30, 20, 10],
+          "H1c: absent authored order falls back to flat layer order (%s)" % order_flat)
+
+    def raises(fn):
+        try:
+            fn()
+            return False
+        except ValueError:
+            return True
+        except Exception:
+            return False
+
+    check(raises(lambda: tiles.build_creation_order(trm, [10, 30])),
+          "H1d: missing instance id in authored order raises ValueError")
+    check(raises(lambda: tiles.build_creation_order(trm, [10, 30, 20, 99])),
+          "H1e: extraneous instance id in authored order raises ValueError")
+    check(raises(lambda: tiles.build_creation_order(trm, [10, 30, 30])),
+          "H1f: duplicate instance id in authored order raises ValueError")
+
+    # regenerate_room_layers consumes the authored order end-to-end
+    yy_shell = {"layers": [], "instanceCreationOrder": []}
+    tiles.regenerate_room_layers(trm, yy_shell, creation_order=authored)
+    ico = [e["name"] for e in yy_shell["instanceCreationOrder"]]
+    check(ico == ["inst_%08X" % i for i in authored],
+          "H1g: emitted instanceCreationOrder follows authored order (%s)" % ico)
+    check(all(e["path"] == "rooms/hroom/hroom.yy" for e in yy_shell["instanceCreationOrder"]),
+          "H1h: instanceCreationOrder entries carry the room path ref")
+
+    # ---- H2: tree enrichment + integration census ----
+    co_path = os.path.join(TREE, "roomcreationorder.json")
+    check(os.path.isfile(co_path),
+          "H2a: tree/roomcreationorder.json exists (run enrich_creation_order)")
+    if os.path.isfile(co_path):
+        co = json.load(open(co_path, encoding="utf-8"))
+        co_rooms = co.get("rooms", {})
+        bearing = 0
+        set_bad = []
+        order_yy_bad = []
+        divergent = 0
+        rm0_bad = None
+        for rf in room_files:
+            room = os.path.splitext(rf)[0]
+            td = json.load(open(os.path.join(rooms_dir, rf), encoding="utf-8"))
+            flat_ids = []
+            for l in td["layers"]:
+                if l["type"] == "Instances":
+                    flat_ids += [i["instanceId"] for i in l["instances"]]
+            if not flat_ids:
+                continue
+            bearing += 1
+            want = co_rooms.get(room)
+            if want is None:
+                set_bad.append((room, "missing from order table"))
+                continue
+            if sorted(want) != sorted(flat_ids):
+                set_bad.append((room, "set mismatch vs layer instances"))
+                continue
+            if want != flat_ids:
+                divergent += 1
+            yy_path = os.path.join(YYP, "rooms", room, room + ".yy")
+            if os.path.isfile(yy_path):
+                yy = parse_lenient(yy_path)
+                ico = [int(e["name"][5:], 16) for e in yy.get("instanceCreationOrder", [])]
+                if ico != want:
+                    order_yy_bad.append(room)
+            if room == "rm_0" and want != [100015, 100009, 100006, 100011, 100008,
+                                           100012, 100007, 100013, 100016, 100010, 100014]:
+                rm0_bad = want
+        check(not set_bad,
+              "H2b: every instance-bearing room in order table, sets exact (%d bad%s)"
+              % (len(set_bad), "" if not set_bad else "; first: %s" % (set_bad[0],)))
+        check(bearing == 659,
+              "H2c: 659 instance-bearing rooms covered (got %d)" % bearing)
+        check(rm0_bad is None,
+              "H2d: rm_0 authored order exact — obj_game first (%s)" % (rm0_bad or "exact"))
+        check(divergent >= 600,
+              "H2e: authored order diverges from flat layer order in most rooms (%d)" % divergent)
+        check(not order_yy_bad,
+              "H2f: generated .yy instanceCreationOrder == authored order everywhere "
+              "(%d rooms off%s)" % (len(order_yy_bad), "" if not order_yy_bad
+                                    else "; first: %s" % order_yy_bad[0]))
+
+    # ---- H3: comparator flat-order section ----
+    def mk_ord(rooms):
+        return {"source": "synthetic", "roomCount": len(rooms),
+                "tilesetCount": 0, "tilesets": [], "rooms": rooms}
+
+    def ord_room(name, order, inst_layers):
+        return {"name": name, "tileLayers": [], "instanceLayers": inst_layers,
+                "backgroundLayers": [], "gameObjectOrder": order}
+
+    IL_X = [{"name": "Instances", "depth": 200, "instances": []}]
+    og_ord = mk_ord([ord_room("rA", [100, 101, 102], IL_X),
+                     ord_room("rB", [200, 201], IL_X)])
+    cg_ord_same = mk_ord([ord_room("rA", [100, 101, 102], IL_X),
+                          ord_room("rB", [200, 201], IL_X)])
+    cg_ord_perm = mk_ord([ord_room("rA", [100, 101, 102], IL_X),
+                          ord_room("rB", [201, 200], IL_X)])
+
+    with tempfile.TemporaryDirectory() as td2:
+        op = os.path.join(td2, "og.json")
+        with open(op, "w") as f:
+            json.dump(og_ord, f)
+        sp = os.path.join(td2, "cg_same.json")
+        with open(sp, "w") as f:
+            json.dump(cg_ord_same, f)
+        pp = os.path.join(td2, "cg_perm.json")
+        with open(pp, "w") as f:
+            json.dump(cg_ord_perm, f)
+
+        r_same = subprocess.run(["python3", CMP_PATH, op, sp],
+                                capture_output=True, text=True, timeout=60)
+        check(r_same.returncode == 0,
+              "H3a: identical flat orders PASS (rc=%d out=%s)"
+              % (r_same.returncode, r_same.stdout.strip().splitlines()[:1]))
+        check("creation orders exact/total: 2/2" in r_same.stdout,
+              "H3b: flat-order section totals printed — expect 2/2, got: %s"
+              % [l for l in r_same.stdout.splitlines() if "creation order" in l])
+
+        r_perm = subprocess.run(["python3", CMP_PATH, op, pp],
+                                capture_output=True, text=True, timeout=60)
+        check(r_perm.returncode == 1,
+              "H3c: permuted compiled flat order FAILS (rc=%d)" % r_perm.returncode)
+        check("creation orders exact/total: 1/2" in r_perm.stdout,
+              "H3d: permutation exact-count drops — expect 1/2, got: %s"
+              % [l for l in r_perm.stdout.splitlines() if "creation order" in l])
+
+        # H3e: dumps lacking gameObjectOrder (legacy) — section skipped, never crashes
+        og_legacy = {"source": "x", "roomCount": 1, "tilesetCount": 0, "tilesets": [],
+                     "rooms": [{"name": "rA", "tileLayers": [], "instanceLayers": IL_X,
+                                "backgroundLayers": []}]}
+        lp = os.path.join(td2, "leg.json")
+        with open(lp, "w") as f:
+            json.dump(og_legacy, f)
+        r_leg = subprocess.run(["python3", CMP_PATH, lp, lp],
+                               capture_output=True, text=True, timeout=60)
+        check(r_leg.returncode == 0,
+              "H3e: legacy dumps without gameObjectOrder still PASS (rc=%d)" % r_leg.returncode)
+
+    # ---- H4: enrichment script validation semantics (fixture-driven) ----
+    sys.path.insert(0, os.path.join(REPO, "tools", "treebuilder"))
+    try:
+        import enrich_creation_order as eco
+    except ImportError as exc:
+        eco = None
+        bad("H4a: cannot import tools/treebuilder/enrich_creation_order.py: %s" % exc)
+    if eco is not None:
+        with tempfile.TemporaryDirectory() as td3:
+            # miniature tree: two rooms, one instance-bearing
+            tr_dir = os.path.join(td3, "tree")
+            os.makedirs(os.path.join(tr_dir, "rooms"))
+            mini = h_tree_room("mini", [("A", 100, [5, 6]), ("B", 200, [7])])
+            with open(os.path.join(tr_dir, "rooms", "mini.json"), "w") as f:
+                json.dump(mini, f)
+            with open(os.path.join(tr_dir, "rooms", "emptyroom.json"), "w") as f:
+                json.dump(h_tree_room("emptyroom", []), f)
+
+            dump_good = {"rooms": [
+                {"name": "mini", "gameObjectOrder": [7, 5, 6]},
+                {"name": "emptyroom", "gameObjectOrder": []},
+            ]}
+            dp = os.path.join(td3, "dump.json")
+            with open(dp, "w") as f:
+                json.dump(dump_good, f)
+            outp = os.path.join(tr_dir, "roomcreationorder.json")
+            stats = eco.enrich(dp, tr_dir, outp)
+            written = json.load(open(outp))
+            check(written["rooms"]["mini"] == [7, 5, 6],
+                  "H4b: enriched table carries authored order (%s)"
+                  % written["rooms"].get("mini"))
+            check(stats["rooms_enriched"] == 2,
+                  "H4c: both rooms enriched incl. empty (got %s)" % stats["rooms_enriched"])
+            check(stats["rooms_divergent"] == 1,
+                  "H4d: divergence census counts the scrambled room (got %s)"
+                  % stats["rooms_divergent"])
+
+            # set mismatch -> hard error listing the room
+            dump_bad = {"rooms": [{"name": "mini", "gameObjectOrder": [7, 5]},
+                                  {"name": "emptyroom", "gameObjectOrder": []}]}
+            dp2 = os.path.join(td3, "dump_bad.json")
+            with open(dp2, "w") as f:
+                json.dump(dump_bad, f)
+            try:
+                eco.enrich(dp2, tr_dir, outp)
+                bad("H4e: set-mismatch dump must raise, did not")
+            except ValueError as exc:
+                ok("H4e: set-mismatch dump raises ValueError (%s)" % str(exc)[:60])
+            except Exception as exc:
+                bad("H4e: set-mismatch raises wrong type %r" % exc)
+
+            # missing room in dump -> hard error
+            dump_missing = {"rooms": [{"name": "mini", "gameObjectOrder": [7, 5, 6]}]}
+            dp3 = os.path.join(td3, "dump_missing.json")
+            with open(dp3, "w") as f:
+                json.dump(dump_missing, f)
+            try:
+                eco.enrich(dp3, tr_dir, outp)
+                bad("H4f: missing-room dump must raise, did not")
+            except ValueError:
+                ok("H4f: missing-room dump raises ValueError")
+            except Exception as exc:
+                bad("H4f: missing-room raises wrong type %r" % exc)
+
+
     # ==================================================================
     # G. comparator evidence integrity (review fix I1) — count-mismatch
     #    layers must count toward totals with zero exact, never vanish.
     # ==================================================================
-    import subprocess
-    import tempfile
-    cmp_path = os.path.join(REPO, "tools", "verify", "compare_tilegrids.py")
 
     def _layer(lname, depth, grid):
         return {"name": lname, "depth": depth, "tileset": "t",
@@ -521,7 +789,7 @@ def main():
         cgp = os.path.join(td, "cg.json")
         with open(cgp, "w") as f:
             json.dump(cg_tampered, f)
-        r = subprocess.run(["python3", cmp_path, ogp, cgp],
+        r = subprocess.run(["python3", CMP_PATH, ogp, cgp],
                            capture_output=True, text=True, timeout=60)
         out = r.stdout
         # G1: count-mismatch room's layers count toward totals:
@@ -538,7 +806,7 @@ def main():
         cgp2 = os.path.join(td, "cg2.json")
         with open(cgp2, "w") as f:
             json.dump(cg_inst_short, f)
-        r2 = subprocess.run(["python3", cmp_path, ogp, cgp2],
+        r2 = subprocess.run(["python3", CMP_PATH, ogp, cgp2],
                             capture_output=True, text=True, timeout=60)
         out2 = r2.stdout
         # instances within a count-mismatched layer: max(3,2)=3 total,
@@ -552,7 +820,7 @@ def main():
         cgp3 = os.path.join(td, "cg3.json")
         with open(cgp3, "w") as f:
             json.dump(og_dump, f)
-        r3 = subprocess.run(["python3", cmp_path, ogp, cgp3],
+        r3 = subprocess.run(["python3", CMP_PATH, ogp, cgp3],
                             capture_output=True, text=True, timeout=60)
         check(r3.returncode == 0 and "PASS" in r3.stdout,
               "G5: identical synthetic dumps PASS (rc=%d)" % r3.returncode)

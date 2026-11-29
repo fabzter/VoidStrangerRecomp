@@ -37,6 +37,7 @@ import json
 import os
 import re
 import shutil
+import sys
 import uuid
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -530,19 +531,59 @@ def build_background_layer(tree_layer):
     return layer
 
 
-def regenerate_room_layers(tree_room, yy):
+
+def flattened_instance_ids(tree_room):
+    """Layer-concatenated instance ids of a tree room (the pre-T7-order
+    emission order — now only a fallback, never the authored truth)."""
+    out = []
+    for tl in tree_room["layers"]:
+        if tl["type"] == "Instances":
+            for inst in tl["instances"]:
+                out.append(inst["instanceId"])
+    return out
+
+
+def build_creation_order(tree_room, creation_order=None):
+    """The instanceCreationOrder the compiler must see for this room.
+
+    The original data.win serializes a per-room flat GameObjects list whose
+    order is the AUTHORED creation order — cross-layer and deliberate
+    (obj_game FIRST in rm_0; divergent from layer concatenation in 613/659
+    instance-bearing rooms). Probe-proven 2026-11-28 (out/igor-t7order): the
+    compiler respects the .yy instanceCreationOrder verbatim, crossing
+    layers — a reversed list compiled to a reversed GameObjects order.
+
+    `creation_order` is the authored flat instance-id list from
+    tree/roomcreationorder.json. When present it wins; when absent (legacy
+    trees) the layer-concatenation fallback preserves old behavior. A
+    present-but-inconsistent order (wrong id set, duplicates) is corruption
+    and raises ValueError — the generation pipeline must never guess.
+    """
+    flat = flattened_instance_ids(tree_room)
+    if creation_order is None:
+        return list(flat)
+    order = [int(v) for v in creation_order]
+    if len(order) != len(set(order)):
+        raise ValueError("%s: duplicate instance ids in authored creation order"
+                         % tree_room["name"])
+    if sorted(order) != sorted(flat):
+        raise ValueError("%s: authored creation order id set != room layer "
+                         "instances (%s vs %s)"
+                         % (tree_room["name"], sorted(order)[:6], sorted(flat)[:6]))
+    return order
+
+def regenerate_room_layers(tree_room, yy, creation_order=None):
     """Replace yy's layer array with the canonical tree regeneration and
-    rebuild instanceCreationOrder as the flattened per-layer instance order
-    (the invariant the scaffold already satisfies). Returns stats."""
+    rebuild instanceCreationOrder — the authored flat creation order from
+    tree/roomcreationorder.json when provided, else the flattened per-layer
+    fallback (T7-order: the authored order is compile-respected and crosses
+    layers; the flat order was never correct-by-construction). Returns stats."""
     layers = []
     counts = {"instance": 0, "tile": 0, "background": 0}
-    flat_ids = []
     for tl in tree_room["layers"]:
         if tl["type"] == "Instances":
             layers.append(build_instance_layer(tl, tree_room["name"]))
             counts["instance"] += 1
-            for inst in tl["instances"]:
-                flat_ids.append("inst_%08X" % inst["instanceId"])
         elif tl["type"] == "Tiles":
             layers.append(build_tile_layer(tl))
             counts["tile"] += 1
@@ -554,8 +595,10 @@ def regenerate_room_layers(tree_room, yy):
                              % (tl["type"], tree_room["name"]))
     yy["layers"] = layers
     room = tree_room["name"]
+    order = build_creation_order(tree_room, creation_order)
     yy["instanceCreationOrder"] = [
-        {"name": iid, "path": "rooms/%s/%s.yy" % (room, room)} for iid in flat_ids
+        {"name": "inst_%08X" % iid, "path": "rooms/%s/%s.yy" % (room, room)}
+        for iid in order
     ]
     return counts
 
@@ -715,6 +758,20 @@ def inject(project_dir, report, tree_dir=None):
     _register_tileset_folder(yyp_path, ro_path, project_dir, report)
 
     # ---- room layer regeneration ----
+    # T7-order: consume the authored creation-order table when the tree
+    # carries it. Imported lazily — treebuilder is a sibling tool package,
+    # not a yypgen module.
+    sys.path.insert(0, os.path.join(REPO, "tools", "treebuilder"))
+    try:
+        import enrich_creation_order as _eco
+        creation_orders = _eco.load_creation_orders(tree_dir)
+    except ImportError:
+        creation_orders = None
+    if creation_orders is None:
+        report["creation_order_source"] = "flat-layer fallback (no tree table)"
+    else:
+        report["creation_order_source"] = "tree/roomcreationorder.json"
+    authored_rooms = 0
     tile_layers = 0
     instance_layers = 0
     background_layers = 0
@@ -730,14 +787,18 @@ def inject(project_dir, report, tree_dir=None):
                 {"kind": "tile-room", "file": rf,
                  "why": "room .yy missing in project — cannot inject layers"})
             continue
+        room_order = creation_orders.get(room) if creation_orders else None
+        if room_order is not None:
+            authored_rooms += 1
         yy = parse_lenient(yy_path)
-        counts = regenerate_room_layers(tree_room, yy)
+        counts = regenerate_room_layers(tree_room, yy, creation_order=room_order)
         tile_layers += counts["tile"]
         instance_layers += counts["instance"]
         background_layers += counts["background"]
         _write_json(yy_path, yy)
         rooms_done += 1
     report["rooms_regenerated"] = rooms_done
+    report["rooms_authored_order"] = authored_rooms
     report["tile_layers_injected"] = tile_layers
     report["instance_layers_regenerated"] = instance_layers
     report["background_layers_injected"] = background_layers

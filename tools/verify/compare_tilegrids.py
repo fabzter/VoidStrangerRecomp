@@ -195,6 +195,34 @@ def main():
                       bg_layer_exact == bg_layer_total and
                       not inst_mismatches and not bg_mismatches)
 
+    # ---- flat instance creation order (task T7-order) ----
+    # The original data.win serializes a per-room flat GameObjects list in
+    # AUTHORED creation order — cross-layer and deliberate. The compiler
+    # respects the .yy instanceCreationOrder verbatim (probe-proven), so
+    # original-vs-compiled flat-order equality is a required invariant.
+    # ExportInstanceOrder.csx dumps carry gameObjectOrder per room; legacy
+    # ExportTileGrids.csx dumps do not — the section is skipped when absent
+    # in either input (never vacuously PASSes a present-but-divergent one).
+    order_total = 0
+    order_exact = 0
+    order_mismatches = []
+    have_order = all("gameObjectOrder" in r for r in og["rooms"]) and \
+        all("gameObjectOrder" in r for r in cg["rooms"])
+    if have_order:
+        for name in sorted(og_rooms):
+            if name not in cg_rooms:
+                continue
+            oa = og_rooms[name].get("gameObjectOrder") or []
+            ob = cg_rooms[name].get("gameObjectOrder") or []
+            order_total += 1
+            if oa != ob:
+                order_mismatches.append((name, "order %s vs %s"
+                                         % (oa[:8], ob[:8])))
+            else:
+                order_exact += 1
+    else:
+        evidence.append("note: gameObjectOrder absent in an export — flat creation-order section skipped")
+
     ts_failures = []
     if args.tilesets:
         og_ts = {t["name"]: t for t in og["tilesets"]}
@@ -215,8 +243,11 @@ def main():
         if extra_ts:
             evidence.append("note: extra tilesets in compiled (ignored): %s" % extra_ts[:5])
 
+    order_section_exact = (not have_order) or (order_exact == order_total
+                                               and not order_mismatches)
     verdict = "PASS" if (rooms_exact == rooms_compared and not failures
-                         and not ts_failures and sections_exact) else "FAIL"
+                         and not ts_failures and sections_exact
+                         and order_section_exact) else "FAIL"
 
     doc = {
         "verdict": verdict,
@@ -235,6 +266,9 @@ def main():
         "room_mismatches": room_mismatches[:20],
         "instance_mismatches": inst_mismatches[:20],
         "background_mismatches": bg_mismatches[:20],
+        "creation_orders_exact": order_exact,
+        "creation_orders_total": order_total,
+        "creation_order_mismatches": order_mismatches[:20],
         "tileset_failures": ts_failures[:20],
         "evidence": evidence,
     }
@@ -253,6 +287,10 @@ def main():
     print("instance layers exact/total: %d/%d" % (inst_layer_exact, inst_layer_total))
     print("instances exact/total: %d/%d" % (inst_exact, inst_total))
     print("background layers exact/total: %d/%d" % (bg_layer_exact, bg_layer_total))
+    if have_order:
+        print("creation orders exact/total: %d/%d" % (order_exact, order_total))
+        for rm in order_mismatches[:5]:
+            print("MISMATCH order room %s: %s" % (rm[0], str(rm[1])[:200]))
     for rm in inst_mismatches[:5]:
         print("MISMATCH inst room %s: %s" % (rm[0], str(rm[1:])[:220]))
     for rm in bg_mismatches[:5]:
