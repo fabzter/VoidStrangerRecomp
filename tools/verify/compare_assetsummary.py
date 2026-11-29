@@ -399,6 +399,12 @@ def compare(game_ios, summary_path, tree_dir=TREE, json_out=None):
 
     shader_problems = []
     shader_exact = 0
+    # final-fixwave I2: per-shader evidence-route tracking. The byte-exact
+    # claim is reserved for shaders where BOTH kinds were verified against
+    # the compiled-text dump; the length-plausibility fallback is materially
+    # weaker (user content unproven) and must never print or record the
+    # byte-exact verdict. "exact" in the json report means the strong route.
+    shader_weak_routes = 0
     compiled_text = {}
     dump_dir = os.environ.get("SHADERDUMP_DIR_COMPILED")
     if dump_dir and os.path.isdir(dump_dir):
@@ -414,6 +420,7 @@ def compare(game_ios, summary_path, tree_dir=TREE, json_out=None):
             report["shaders"][name] = "absent"
             continue
         problems = []
+        kind_routes = {}
         # vertex attributes: the canonical GM triple — the extraction carries
         # no tree-side copy, but every original and compiled shader uses this
         # exact ordered triple (probe-verified); a divergence here means the
@@ -438,12 +445,14 @@ def compare(game_ios, summary_path, tree_dir=TREE, json_out=None):
             # path is the evidence-grade route.
             dump_key = "%s.%s" % (name, kind)
             if dump_key in compiled_text:
+                kind_routes[kind] = "exact"
                 comp_text = compiled_text[dump_key].replace("\r\n", "\n")
                 expect = (template + user).replace("\r\n", "\n")
                 if comp_text != expect:
                     problems.append("%s compiled text != template+user "
                                     "(len %d vs %d)" % (kind, len(comp_text), len(expect)))
             else:
+                kind_routes[kind] = "weak-length-only"
                 if not cs.get(len_key):
                     problems.append("%s compiled source empty" % kind)
                 elif int(cs[len_key]) < len(user.replace("\r\n", "\n")):
@@ -454,15 +463,45 @@ def compare(game_ios, summary_path, tree_dir=TREE, json_out=None):
             shader_problems.append((name, "; ".join(problems)))
             report["shaders"][name] = "diverged"
         else:
-            shader_exact += 1
-            report["shaders"][name] = "exact"
+            # verdict honesty (final-fixwave I2): "exact" is reserved for
+            # shaders where BOTH kinds ran the compiled-text dump comparison;
+            # any weak-length-only kind downgrades the report entry — the
+            # byte-exact claim can never be produced by weak evidence,
+            # structurally (the wording below derives from this same data).
+            if kind_routes.get("fsh") == "exact" and kind_routes.get("vsh") == "exact":
+                shader_exact += 1
+                report["shaders"][name] = "exact"
+            else:
+                shader_weak_routes += 1
+                report["shaders"][name] = ("weak-length-verified "
+                                           "(fsh:%s vsh:%s — dump evidence absent; "
+                                           "compiled length plausible, user content unproven)"
+                                           % (kind_routes.get("fsh", "missing"),
+                                              kind_routes.get("vsh", "missing")))
     if shader_problems:
         bad("shader round-trip divergences (%d): first %s"
             % (len(shader_problems), shader_problems[0]))
     else:
-        ok("shaders round-trip exact: %d/%d — compiled SHDR text == engine "
-           "template + user-authored content byte-exact (LF-normalized)"
-           % (shader_exact, len(tree_shaders)))
+        # the byte-exact claim is emitted ONLY for shaders verified against
+        # the compiled-text dump; weak-length-only evidence gets weak wording
+        # (final-fixwave I2 — same verdict data produces both, so a weak
+        # route structurally cannot print the strong claim)
+        if shader_weak_routes == 0:
+            ok("shaders round-trip exact: %d/%d — compiled SHDR text == engine "
+               "template + user-authored content byte-exact (LF-normalized)"
+               % (shader_exact, len(tree_shaders)))
+        else:
+            # mixed/weak evidence: exact-count fragment printed ONLY when at
+            # least one shader actually ran the dump route — a fully-weak run
+            # never carries the byte-exact phrase in any form.
+            parts = []
+            if shader_exact:
+                parts.append("%d/%d byte-exact against the compiled-text dump"
+                             % (shader_exact, len(tree_shaders)))
+            parts.append("%d weak-length-verified only (compiled length plausible, "
+                         "user content unproven — run DumpShaderText.csx for the "
+                         "strong claim)" % shader_weak_routes)
+            ok("shaders round-trip: " + ", ".join(parts))
 
     # ---------- extensions (informational) ----------
     ext_info = []
