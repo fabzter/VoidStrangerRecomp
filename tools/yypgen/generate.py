@@ -18,7 +18,7 @@ Mapping rules (controller-verified 2026-11-28, exact 1:1):
   room CC        gml_Room_<room>_Create.gml        -> rooms/<room>/RoomCreationCode.gml
   instance CC    gml_RoomCC_<room>_<ord>_Create.gml -> rooms/<room>/InstanceCreationCode_inst_%08X.gml
                  (keyed by instanceId uppercase hex from the tree room json)
-  enum decls     gml_GlobalScript_enum_decls.gml   -> scripts/enum_decls_sgm3/ (new resource)
+  enum decls     gml_GlobalScript_enum_decls.gml   -> scripts/enum_decls/ (new resource)
 Anything that fails to map lands in the report's `unmapped` list — loudly.
 
 Copy scope: the GameMaker project ONLY (folders/objects/paths/rooms/scripts/
@@ -48,9 +48,17 @@ COPY_ITEMS = [
     "void_stranger.yyp",
 ]
 
-ENUM_DECLS_DIR = "enum_decls_sgm3"
+# enumlab-proven (out/igor-t7enum, runtime 2024.14.2.255): the asset compiler
+# SILENTLY DROPS a script asset whose internal .yy name differs from its
+# .yy/.gml file basename, and equally drops any script absent from the .yyp
+# resources[] registrations — zero errors, zero warnings, and every enum the
+# script declared compiles to `push.v builtin.<enumname>` variable reads.
+# Directory name, file basename, internal name, registered name must ALL be
+# one consistent string. The resource keeps the clean name 'enum_decls'
+# (brief: use enum_decls consistently) — no scaffold _sgmN suffix.
+ENUM_DECLS_DIR = "enum_decls"
 ENUM_DECLS_RESNAME = "enum_decls"
-ENUM_DECLS_REL_YY = "scripts/enum_decls_sgm3/enum_decls_sgm3.yy"
+ENUM_DECLS_REL_YY = "scripts/enum_decls/enum_decls.yy"
 
 
 def parse_lenient(path):
@@ -232,7 +240,7 @@ def overwrite_room_creation_codes(tree_dir, tree_gml, outdir, report):
 
 
 def register_enum_decls(tree_gml, outdir, report):
-    """Create scripts/enum_decls_sgm3/ and register the resource in the .yyp
+    """Create scripts/enum_decls/ and register the resource in the .yyp
     resources list and void_stranger.resource_order.
 
     Textual insertion, not json round-trip: the scaffold files are the format
@@ -243,8 +251,10 @@ def register_enum_decls(tree_gml, outdir, report):
     os.makedirs(d, exist_ok=True)
     shutil.copyfile(src, os.path.join(d, ENUM_DECLS_DIR + ".gml"))
 
-    # .yy — same key order/style as the scaffold script template, resource
-    # name is the clean 'enum_decls' (brief: use enum_decls consistently).
+    # .yy — same key order/style as the scaffold script template. Internal
+    # name MUST equal the file basename (enumlab-proven: a mismatch makes the
+    # asset compiler silently drop the script, leaving every declared enum
+    # unresolved at compile time).
     yy = {
         "$GMScript": "v1",
         "%Name": ENUM_DECLS_RESNAME,

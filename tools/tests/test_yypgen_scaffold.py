@@ -24,10 +24,12 @@ Checks (brief step 1):
   (g) options/mac/options_mac.yy parses as lenient GM JSON, is GMMacOptions,
       has blank signing identity, display name "Void Stranger", arm64 true,
       version 1.1.3.0, app id com.voidstranger.recomp;
-  (h) scripts/enum_decls_sgm3/ exists with .gml byte-identical to the tree
+  (h) scripts/enum_decls/ exists with .gml byte-identical to the tree
       canonical declarations plus a .yy file that parses, and the resource is
       registered in BOTH the .yyp resources list and void_stranger.resource_order
-      with consistent name/path;
+      with consistent name/path — directory/file basename == internal .yy
+      name == registered name, the exact consistency the enumlab experiment
+      (out/igor-t7enum) proved the asset compiler silently requires;
   (i) the .yyp and resource_order remain parseable as lenient GM JSON after
       the textual insertions;
   (j) the frozen scaffold source is NOT mutated (spot hash pinning);
@@ -390,15 +392,15 @@ def main():
     # ------------------------------------------------------------------
     # (h) enum_decls script: files, registration, consistency.
     # ------------------------------------------------------------------
-    ed_dir = os.path.join(YYP, "scripts", "enum_decls_sgm3")
-    ed_gml = os.path.join(ed_dir, "enum_decls_sgm3.gml")
-    ed_yy = os.path.join(ed_dir, "enum_decls_sgm3.yy")
-    check(os.path.isfile(ed_gml), "(h) scripts/enum_decls_sgm3/enum_decls_sgm3.gml present")
+    ed_dir = os.path.join(YYP, "scripts", "enum_decls")
+    ed_gml = os.path.join(ed_dir, "enum_decls.gml")
+    ed_yy = os.path.join(ed_dir, "enum_decls.yy")
+    check(os.path.isfile(ed_gml), "(h) scripts/enum_decls/enum_decls.gml present")
     if os.path.isfile(ed_gml):
         src = os.path.join(gml_dir, "gml_GlobalScript_enum_decls.gml")
         check(open(ed_gml, "rb").read() == open(src, "rb").read(),
               "(h) enum_decls gml byte-identical to tree canonical declarations")
-    check(os.path.isfile(ed_yy), "(h) scripts/enum_decls_sgm3/enum_decls_sgm3.yy present")
+    check(os.path.isfile(ed_yy), "(h) scripts/enum_decls/enum_decls.yy present")
     ed_name = None
     if os.path.isfile(ed_yy):
         ed = parse_lenient(ed_yy)
@@ -417,9 +419,11 @@ def main():
             r = res_hits[0]["id"]
             check(r["name"] == "enum_decls",
                   "(h) .yyp resource id name is 'enum_decls' (got %r)" % r["name"])
-            check(r["path"] == "scripts/enum_decls_sgm3/enum_decls_sgm3.yy",
+            check(r["path"] == "scripts/enum_decls/enum_decls.yy",
                   "(h) .yyp resource id path is "
-                  "scripts/enum_decls_sgm3/enum_decls_sgm3.yy (got %r)" % r["path"])
+                  "scripts/enum_decls/enum_decls.yy — consistent with the "
+                  "internal/basename name (enumlab-proven requirement) "
+                  "(got %r)" % r["path"])
     ro_path = os.path.join(YYP, "void_stranger.resource_order")
     check(os.path.isfile(ro_path), "(h) void_stranger.resource_order present")
     if os.path.isfile(ro_path):
@@ -433,7 +437,7 @@ def main():
             e = ro_hits[0]
             check(e["name"] == "enum_decls",
                   "(h) resource_order entry name is 'enum_decls' (got %r)" % e["name"])
-            check(e["path"] == "scripts/enum_decls_sgm3/enum_decls_sgm3.yy",
+            check(e["path"] == "scripts/enum_decls/enum_decls.yy",
                   "(h) resource_order entry path matches resource path")
         orders = sorted(x["order"] for x in entries)
         check(orders == list(range(1, len(orders) + 1)),
@@ -458,7 +462,7 @@ def main():
         # additions fail loudly, named.
         import re as _re
         def sanctioned(name, path):
-            if (name, path) == ("enum_decls", "scripts/enum_decls_sgm3/enum_decls_sgm3.yy"):
+            if (name, path) == ("enum_decls", "scripts/enum_decls/enum_decls.yy"):
                 return True
             if path.startswith("tilesets/") or _re.match(r"sprites/spr_tile_", path):
                 return True  # T5 tilesets + backing sprites
