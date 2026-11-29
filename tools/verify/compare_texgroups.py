@@ -39,17 +39,19 @@ FALLBACK_PATTERN = "__yy__0fallbacktexture.png_yyg_auto_gen_tex_group_name_"
 
 
 def canon_name(name):
-    """Canonical group name. The compiler-SYNTHESIZED fallback group is the
-    one name that provably differs in CASE across generations: the donor-era
-    compiler wrote __YY__0fallbacktexture.png_YYG_AUTO_GEN_TEX_GROUP_NAME_
-    uppercase while the 2024.14 compiler writes the same synthesized group
-    lowercase (baseline compile evidence, out/igor-texgrp). It is synthesized
-    infrastructure in both, not authored content, so the case difference is a
-    generation artifact — normalized. AUTHORED group names compare exact-case
-    (texture_prefetch string lookups are authored content)."""
-    if name and name.lower() == FALLBACK_PATTERN:
-        return FALLBACK_PATTERN
-    return name
+    """Canonical group name — case-folded for cross-generation comparison.
+    PROVEN compile-probe fact (F1, 2026-11-29, out/igor-texgrp): the 2024.14
+    asset compiler serializes EVERY TGIN group name LOWERCASE — authored
+    'Cutscenes' compiles to 'cutscenes', the synthesized fallback is equally
+    lowercased ('__yy__0fallbacktexture...' vs the donor's uppercase variant).
+    The donor-era compiler serialized the authored casing verbatim. Exact-case
+    comparison is therefore impossible-by-construction across generations —
+    the case-folded comparison is the strongest achievable group-name fidelity
+    claim, and the boot-log texture_prefetch evidence is the behavioral proof
+    that the runner's group lookups resolve regardless of the serialization
+    casing. Membership (which assets land in which group) is unaffected by
+    this normalization."""
+    return name.lower() if name else name
 
 
 def load_dump(path):
