@@ -161,12 +161,14 @@ claims per dimension, so future readers know exactly what is and isn't proven:
   exact; boot log free of `texture_prefetch` warnings. Note: the 2024.14
   compiler serializes TGIN group names lowercase where the donor-era compiler
   preserved authored casing — comparisons must normalize case.
-- **Butterscotch depth divergence (upstream).** Instance `depth` reads 0 in the
-  IDE artifact under butterscotch because upstream commit `04425ce` gates
-  layer-depth assignment off for >= 2024.14 blobs — self-described guesswork.
-  Generated rooms provably carry correct depths; the artifact renders correctly
-  under the official runtime. Fix belongs upstream in the butterscotch spike,
-  not in yypgen.
+- ~~Butterscotch depth divergence~~ **fixed 2026-11-29**: the `04425ce`
+  >= 2024.14 gate in `spikes/butterscotch-vs/src/runner.c` `initRoom` was
+  removed — layer depth/membership assignment now applies to all GMS2 blobs
+  (manual semantics are generation-independent). The scroll-width divergences
+  turned out downstream of the depth bug and died with it. End-to-end playback
+  verdict: **PASS with zero masks** (was 35), including byte-identical
+  end-of-suite dumps. NOTE: a rebase on upstream butterscotch reintroduces the
+  gate — re-revert after any rebase.
 - **Creation-order enrichment ImportError fallback** (`tiles.py`): if
   `treebuilder.enrich_creation_order` cannot be imported, generation silently
   degrades to flat-layer order (the pre-fix, boot-killing behavior),
