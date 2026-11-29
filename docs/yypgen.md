@@ -154,15 +154,13 @@ claims per dimension, so future readers know exactly what is and isn't proven:
 
 ## Known limitations (documented, not yet fixed)
 
-- **Texture groups not restored.** The generated project compiles all sprites
-  into the default texture page(s); the original's 12 authored texture groups
-  (NPCs/Cutscenes/Dreams/…) are not re-synthesized in the .yyp. Consequences:
-  the boot log may warn `texture_prefetch(): Texture group <name> not found`
-  (warnings, not errors — behavior and logic verified unaffected), sprite
-  prefetch behavior differs from the original, and texture memory layout is
-  compiler-default. Deferred polish beyond phase scope — tree metadata needed
-  for it (`tree/project.json` `textureGroups` + per-sprite `textureGroup`)
-  already exists.
+- ~~Texture groups~~ **restored 2026-11-29** (`texgroups.py`): all 12 authored
+  groups re-synthesized in the .yyp from `tree/project.json` + per-sprite
+  `textureGroup` metadata; compiled TGIN comparison vs original PASS — 12/12
+  groups, 2887/2887 asset memberships, per-group page counts and chunk order
+  exact; boot log free of `texture_prefetch` warnings. Note: the 2024.14
+  compiler serializes TGIN group names lowercase where the donor-era compiler
+  preserved authored casing — comparisons must normalize case.
 - **Butterscotch depth divergence (upstream).** Instance `depth` reads 0 in the
   IDE artifact under butterscotch because upstream commit `04425ce` gates
   layer-depth assignment off for >= 2024.14 blobs — self-described guesswork.
