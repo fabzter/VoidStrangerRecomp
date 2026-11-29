@@ -8,7 +8,8 @@ and a rebuilt data.win, then compares:
   2. zero runtime errors in either run                                        — FAIL
   3. clean completion of the full frame budget in both runs                   — FAIL
   4. per-room frame counts (+-1 stdout-interleaving jitter tolerance)         — FAIL beyond +-1
-  5. end-of-suite full-state frame dumps (method-ref + wall-clock normalized) — FAIL
+  5. end-of-suite full-state frame dumps (method-ref + wall-clock normalized,
+     cross-generation harness artifacts masked narrowly + enumerated)      — FAIL
   6. save-write-verify cycle: both runs must write a structurally valid
      save.vs (+ backups); orig-vs-rebuilt INI bytes compared with the volatile
      wall-clock playtime cell masked                                         — FAIL
@@ -21,7 +22,10 @@ Usage:
   python3 tools/verify/playback_diff.py --original DIR --rebuilt DIR --out DIR
           [--suite PATH]
 
-Exit 0 = identical behavior, 1 = divergence, 2 = harness error.
+Exit 0 = identical behavior (verdict PASS or PASS_WITH_MASKS), 1 = divergence,
+2 = harness error. PASS_WITH_MASKS means behaviorally identical modulo
+documented, enumerated cross-generation harness artifacts (result json
+harness_masks) — distinguished from a clean PASS deliberately, never silently.
 Writes <out>/playback-diff-result.json.
 """
 
@@ -93,6 +97,346 @@ VOLATILE_MASKS = {
                     (-1104, -1088, "end"), (-1080, -1060, "end")],
     "Rcrds": [(182, 194, "start")],
 }
+
+
+# ----------------------------------------------------------------------
+# Cross-generation harness-artifact masking (final-fixwave I1, 2026-11-28)
+# ----------------------------------------------------------------------
+# The frame-dump comparison runs against blobs of DIFFERENT GameMaker
+# generations when the IDE-compile path is verified: the donor original is a
+# pre-2024.14 blob, the igor-compiled artifact is a 2024.14.x blob. Two
+# butterscotch behaviors make correct artifacts diverge on every run:
+#
+#   1. DEPTH — butterscotch src/runner.c ~line 1928: the room-layer depth
+#      assignment (`inst->depth = layer->depth`) is gated on
+#      `DataWin_isVersionOlder(dataWin, 2024, 14, 0, 0)`. On >=2024.14 blobs
+#      the harness NEVER seeds layer depth, so every instance whose depth is
+#      never written at runtime reads 0 in the frame dump regardless of the
+#      layer depth recorded in the room data. The artifact's room/layer
+#      depths themselves are proven byte-correct by the independent
+#      same-reader UTMT decode comparison (compare_tilegrids.py), so these
+#      cells are unmeasurable-by-this-harness, not evidence of a defect.
+#      Mask shape (narrow): the depth cell diverges AND the >=2024.14 side
+#      reads EXACTLY 0 AND the pre-2024.14 side reads nonzero. Masks never
+#      activate same-generation (a same-gen depth divergence is a genuine
+#      runtime-write bug), never when detection is indeterminate, and never
+#      when the new-gen side is nonzero (a nonzero value means runtime wrote
+#      depth — the divergence is then a genuine write difference).
+#
+#   2. obj_menu string_width-derived scroll cells — cross-generation FONT
+#      measurement differs inside butterscotch even though the font artifact
+#      is byte-exact donor-vs-compiled (proven independently by
+#      compare_assetsummary: scalar metrics + full glyph table identical) and
+#      the scroll fonts are zero-kerning. The pinned keys below are PROVABLY
+#      derived from string_width() of a csv string:
+#        tree/gml/gml_Object_obj_menu_Create_0.gml lines 24-25, 116-117
+#        tree/gml/gml_Object_obj_menu_Step_0.gml lines 472-477, 505-511
+#          ctrl_scroll_add  = string_width(ctrl_string)
+#          ctrl_scroll_half = string_width(ctrl_string) * 0.5
+#          ctrl_scroll_x    cycles within [-ctrl_scroll_add, 0]
+#          add_scroll_add   = string_width(add_string)
+#          add_scroll_half  = string_width(add_string) * 0.5
+#          add_scroll_x     cycles within [-add_scroll_add, 0]
+#      Mask shape (narrow): obj_menu selfVariables only, pinned keys only,
+#      cross-generation only, and ONLY while the feeding string cell
+#      (ctrl_string / add_string) compares EQUAL — a divergent string is a
+#      genuine content divergence and fails. The scroll_x positions are
+#      maskable only when their cycle length (_add cell) is itself masked;
+#      an x divergence with equal cycle length is a genuine stepping bug.
+#
+# Masked cells are enumerable evidence: every mask carries instance, object,
+# cell, both values and the justification, lands in result.harness_masks,
+# and forces the PASS_WITH_MASKS verdict so the gate output always
+# distinguishes "behaviorally identical" from "behaviorally identical modulo
+# N documented harness artifacts". A masked count of zero on a cross-gen
+# comparison means a clean PASS. Any divergence outside these cells fails
+# the gate exactly as before.
+
+# obj_menu selfVariables provably derived from string_width() — see above.
+# key -> (feeding string cell, cycle-length cell or None).
+# scroll_x cells mask only through their cycle-length cell.
+SCROLL_WIDTH_CELLS = {
+    "ctrl_scroll_add": ("ctrl_string", None),
+    "ctrl_scroll_half": ("ctrl_string", None),
+    "ctrl_scroll_x": ("ctrl_string", "ctrl_scroll_add"),
+    "add_scroll_add": ("add_string", None),
+    "add_scroll_half": ("add_string", None),
+    "add_scroll_x": ("add_string", "add_scroll_add"),
+}
+SCROLL_WIDTH_OBJECT = "obj_menu"
+
+
+def _iff_chunk_offsets(path):
+    """(data, {fourcc: [(body_offset, length)]}) for an IFF FORM (GM data.win
+    layout, same scan shape as compare_assetsummary.iff_chunk_lengths).
+    Returns None when the file is not a FORM or unreadable."""
+    import re as _re
+    import struct as _st
+    try:
+        with open(path, "rb") as f:
+            data = f.read()
+    except OSError:
+        return None
+    if data[:4] != b"FORM":
+        return None
+    chunks = {}
+    pos = 8
+    n = len(data)
+    while pos + 8 <= n:
+        fourcc_bytes = data[pos:pos + 4]
+        if not _re.match(rb"^[A-Z0-9]{4}$", fourcc_bytes):
+            break
+        fourcc = fourcc_bytes.decode("ascii")
+        length = _st.unpack("<I", data[pos + 4:pos + 8])[0]
+        if length > n:
+            break
+        chunks.setdefault(fourcc, []).append((pos + 8, length))
+        pos += 8 + length
+        if pos + 8 <= n and not _re.match(rb"^[A-Z0-9]{4}$", data[pos:pos + 4]):
+            for skip in range(1, 9):
+                cand = data[pos + skip:pos + skip + 4]
+                if _re.match(rb"^[A-Z0-9]{4}$", cand or b""):
+                    pos += skip
+                    break
+            else:
+                break
+    return data, chunks
+
+
+def detect_gen202414(datawin_path):
+    """Detect whether a data.win blob is in the >=2024.14 generation — the
+    butterscotch depth gate boundary.
+
+    Mirrors butterscotch src/data_win.c parseAGRP lines 725-755: GM 2024.14
+    added a `path` string to each AudioGroup entry, so consecutive entry
+    pointers in the AGRP chunk sit 8+ bytes apart (name+path string pointers)
+    where pre-2024.14 entries sit 4 apart (name only). GEN8's own version
+    fields are unreliable for GMS2 blobs (butterscotch comment: 'since GM:S 2
+    the value in the GEN8 chunk is not accurate') — feature detection is the
+    only truthful signal.
+
+    Returns True (>=2024.14), False (pre-2024.14), or None (indeterminate:
+    unreadable/not-FORM/no usable AGRP — the fail-closed outcome, masks stay
+    inactive)."""
+    import struct as _st
+    parsed = _iff_chunk_offsets(datawin_path)
+    if parsed is None:
+        return None
+    data, chunks = parsed
+    agrp = chunks.get("AGRP")
+    if not agrp:
+        return None
+    off, ln = agrp[0]
+    body = data[off:off + ln]
+    if len(body) < 8:
+        return None
+    count = _st.unpack("<I", body[:4])[0]
+    if count < 2:
+        # butterscotch's count==1 heuristic reads entry strings; an audio
+        # group table with one entry is exotic (Void Stranger ships 3) —
+        # indeterminate is the honest answer and fails closed.
+        return None
+    if len(body) < 4 + 4 * count:
+        return None
+    ptrs = [_st.unpack("<I", body[4 + 4 * i:8 + 4 * i])[0] for i in range(count)]
+    if any(p == 0 or p >= len(data) for p in ptrs[:2]):
+        return None
+    if not (ptrs[1] > ptrs[0]):
+        return None
+    diff = ptrs[1] - ptrs[0]
+    return bool(diff >= 8)
+
+
+def _flatten_instance(inst):
+    """instance dict -> flat {dotted.path: scalar} cell map (dict recursion
+    only; lists are leaf values, matching normalize_dump granularity)."""
+    out = {}
+
+    def rec(prefix, v):
+        if isinstance(v, dict):
+            for k, vv in v.items():
+                rec((prefix + "." + k) if prefix else k, vv)
+        else:
+            out[prefix] = v
+    rec("", inst)
+    return out
+
+
+def compare_dumps_crossgen(dump_orig_path, dump_reb_path,
+                           orig_datawin=None, reb_datawin=None):
+    """Artifact-aware frame-dump comparison for cross-generation pairs.
+
+    Same normalize_dump discipline as test_compile_feasibility.compare_dumps
+    (method refs + wall-clock cells), then divergence classification: every
+    diverging instance cell is either a DOCUMENTED harness-artifact mask
+    (narrow, enumerated) or a genuine divergence. Generation detection comes
+    from the blob pair itself (orig_datawin/reb_datawin paths); masks are
+    inactive when detection is indeterminate or the pair is same-generation.
+
+    Returns (status, summary, masks):
+      status   "identical" | "masked" | "diverged"  (None = dumps missing)
+      summary  human-readable divergence/mask detail (empty when identical)
+      masks    list of {instance, object, cell, original_value,
+                        rebuilt_value, justification} — evidence-grade,
+                        enumerable, never suppressing genuine divergence
+    """
+    if not (os.path.exists(dump_orig_path) and os.path.exists(dump_reb_path)):
+        return None, "one or both frame dumps missing", []
+    a = base.normalize_dump(json.load(open(dump_orig_path)))
+    b = base.normalize_dump(json.load(open(dump_reb_path)))
+    if a == b:
+        return "identical", "", []
+
+    gen_orig = detect_gen202414(orig_datawin) if orig_datawin else None
+    gen_reb = detect_gen202414(reb_datawin) if reb_datawin else None
+    crossgen = (gen_orig is not None and gen_reb is not None
+                and gen_orig != gen_reb)
+
+    masks = []
+    genuine = []
+    masked_scroll_keys = set()  # "ctrl_scroll_add"-style keys masked (cycle deps)
+
+    def mask_entry(iid, obj, cell, va, vb, why):
+        masks.append({
+            "instance": iid,
+            "object": obj,
+            "cell": cell,
+            "original_value": va,
+            "rebuilt_value": vb,
+            "justification": why,
+        })
+
+    # ---- top-level key parity ----
+    for key in sorted(set(a) | set(b)):
+        if key not in a:
+            genuine.append("%s: only in rebuilt" % key)
+        elif key not in b:
+            genuine.append("%s: only in original" % key)
+
+    # ---- instances: per-cell classification ----
+    ia = {i.get("instanceId"): i for i in a.get("instances", [])}
+    ib = {i.get("instanceId"): i for i in b.get("instances", [])}
+    only_a = sorted(set(ia) - set(ib))
+    only_b = sorted(set(ib) - set(ia))
+    for iid in only_a:
+        genuine.append("instance %s (%s): only-in-original"
+                       % (iid, ia[iid].get("objectName")))
+    for iid in only_b:
+        genuine.append("instance %s (%s): only-in-rebuilt"
+                       % (iid, ib[iid].get("objectName")))
+
+    # first pass: depth + direct string_width cells; scroll_x depends on its
+    # cycle cell being masked, so it is classified in a second pass.
+    deferred_scroll_x = []
+    for iid in sorted(set(ia) & set(ib)):
+        fa = _flatten_instance(ia[iid])
+        fb = _flatten_instance(ib[iid])
+        obj = ia[iid].get("objectName")
+        for cell in sorted(set(fa) | set(fb)):
+            va = fa.get(cell, "<absent>")
+            vb = fb.get(cell, "<absent>")
+            if va == vb:
+                continue
+            loc = "instance %s (%s) cell %s" % (iid, obj, cell)
+            if cell == "depth":
+                # mask: cross-generation, the >=2024.14 side reads exactly 0,
+                # the pre-2024.14 side nonzero. Anything else is genuine.
+                new_side = vb if gen_reb else va
+                old_side = va if gen_reb else vb
+                if (crossgen and new_side == 0
+                        and isinstance(old_side, (int, float))
+                        and not isinstance(old_side, bool) and old_side != 0):
+                    mask_entry(iid, obj, cell, va, vb,
+                               "butterscotch never seeds room-layer depth on >=2024.14 "
+                               "blobs (runner.c DataWin_isVersionOlder gate): the "
+                               "new-generation side reads depth 0 for any instance "
+                               "whose depth is never written at runtime, regardless "
+                               "of the byte-correct layer depth in the artifact "
+                               "(proven independently by the UTMT room decode). "
+                               "Unmeasurable by this harness, not evidence of a defect.")
+                else:
+                    genuine.append("%s: %r vs %r" % (loc, va, vb))
+                continue
+            if (cell.startswith("selfVariables.") and obj == SCROLL_WIDTH_OBJECT
+                    and cell[len("selfVariables."):] in SCROLL_WIDTH_CELLS):
+                key = cell[len("selfVariables."):]
+                feeding, cycle = SCROLL_WIDTH_CELLS[key]
+                sva = ia[iid].get("selfVariables", {}).get(feeding)
+                svb = ib[iid].get("selfVariables", {}).get(feeding)
+                strings_equal = (sva == svb)
+                if cycle is not None:
+                    deferred_scroll_x.append((iid, obj, cell, va, vb, key,
+                                              feeding, cycle, strings_equal))
+                    continue
+                if crossgen and strings_equal:
+                    masked_scroll_keys.add(key)
+                    mask_entry(iid, obj, cell, va, vb,
+                               "obj_menu scroll width is string_width(%s) verbatim "
+                               "(tree/gml/gml_Object_obj_menu_Create_0.gml/Step_0.gml); "
+                               "the feeding string compares identical and the font "
+                               "artifact is byte-exact donor-vs-compiled — the width "
+                               "difference is cross-generation FONT measurement inside "
+                               "the butterscotch harness, not content." % feeding)
+                else:
+                    genuine.append("%s: %r vs %r" % (loc, va, vb))
+                continue
+            genuine.append("%s: %r vs %r" % (loc, va, vb))
+
+    # second pass: scroll_x cells mask only through their cycle-length cell
+    for iid, obj, cell, va, vb, key, feeding, cycle, strings_equal in deferred_scroll_x:
+        loc = "instance %s (%s) cell %s" % (iid, obj, cell)
+        if crossgen and strings_equal and cycle in masked_scroll_keys:
+            mask_entry(iid, obj, cell, va, vb,
+                       "obj_menu %s cycles within [-string_width(%s), 0] "
+                       "(Step_0.gml); the cycle length is a documented measurement "
+                       "artifact mask, so the position inside the cycle is harness "
+                       "noise of the same origin." % (key, feeding))
+        else:
+            genuine.append("%s: %r vs %r" % (loc, va, vb))
+
+    # ---- non-instance top-level keys: strict deep comparison ----
+    for key in sorted(set(a) & set(b)):
+        if key == "instances":
+            continue
+        if a[key] != b[key]:
+            genuine.append("%s: %s vs %s"
+                           % (key, str(a[key])[:80], str(b[key])[:80]))
+
+    parts = []
+    if masks:
+        parts.append("HARNESS-ARTIFACT MASKS (%d documented cells — evidence, not suppression):"
+                     % len(masks))
+        for m in masks[:24]:
+            parts.append("  ~ instance %s (%s) %s: %r vs %r"
+                         % (m["instance"], m["object"], m["cell"],
+                            m["original_value"], m["rebuilt_value"]))
+        if len(masks) > 24:
+            parts.append("  ~ ... and %d more (full list in result json harness_masks)"
+                         % (len(masks) - 24))
+    if genuine:
+        parts.append("GENUINE DIVERGENCES (%d):" % len(genuine))
+        for g in genuine[:24]:
+            parts.append("  ! " + g)
+        if len(genuine) > 24:
+            parts.append("  ! ... and %d more" % (len(genuine) - 24))
+
+    if genuine:
+        return "diverged", "\n".join(parts), masks
+    if masks:
+        return "masked", "\n".join(parts), masks
+    return ("diverged",
+            "dumps differ but no classifiable divergence was located "
+            "(harness contract drift — refusing to call this a mask)", [])
+
+
+def compute_verdict(failures, mask_count):
+    """The gate verdict: FAIL on any failure; otherwise PASS_WITH_MASKS when
+    documented harness-artifact masks fired, PASS when fully clean. Both PASS
+    shapes exit 0 — the distinction exists so a fully-clean artifact never
+    reads identical to a partially-masked one."""
+    if failures:
+        return "FAIL"
+    return "PASS_WITH_MASKS" if mask_count else "PASS"
 
 
 def strip_meta(suite_path, workdir):
@@ -263,6 +607,7 @@ def main():
 
     failures = []
     evidence = []
+    harness_masks = []
 
     # --- room sequence ---
     seq_o = [(a, b) for _, a, b in parsed["orig"]["transitions"]]
@@ -315,10 +660,20 @@ def main():
     if missing_dumps:
         failures.append(f"FRAME DUMPS MISSING (state comparison impossible): {missing_dumps}")
     else:
-        equal, summary = base.compare_dumps(dump_orig, dump_reb)
-        if equal is True:
+        orig_blob = os.path.join(args.original, "data.win")
+        reb_blob = os.path.join(args.rebuilt, "data.win")
+        status, summary, dump_masks = compare_dumps_crossgen(
+            dump_orig, dump_reb, orig_blob, reb_blob)
+        harness_masks.extend(dump_masks)
+        if status == "identical":
             evidence.append(f"frame-{dump_frame} full-state dumps identical after method-ref normalization")
-        elif equal is False:
+        elif status == "masked":
+            evidence.append(
+                f"frame-{dump_frame} full-state dumps identical modulo {len(dump_masks)} "
+                f"documented cross-generation harness-artifact masks (enumerated in "
+                f"result json harness_masks — every masked cell carries instance/cell/"
+                f"values/justification; no genuine divergence)")
+        elif status == "diverged":
             failures.append(f"FRAME DUMP DIVERGENCE at frame {dump_frame}:\n{summary}")
         else:
             failures.append(f"frame dump comparison indeterminate: {summary}")
@@ -357,7 +712,7 @@ def main():
             else:
                 failures.append("SETTINGS DIVERGENCE: settings.vs differs original vs rebuilt")
 
-    verdict = "PASS" if not failures else "FAIL"
+    verdict = compute_verdict(failures, len(harness_masks))
     results = {
         "verdict": verdict,
         "exit_frame": exit_frame,
@@ -365,6 +720,7 @@ def main():
         "suite": os.path.abspath(args.suite),
         "evidence": evidence,
         "failures": failures,
+        "harness_masks": harness_masks,
         "orig": {
             "transitions": len(seq_o),
             "segments": parsed["orig"]["segments"],
@@ -387,10 +743,17 @@ def main():
     print(f"\n=== PLAYBACK DIFF: {verdict} ===")
     for e in evidence:
         print(f"  + {e}")
+    if harness_masks:
+        print(f"  harness-artifact masks ({len(harness_masks)} documented cells — see result json):")
+        for m in harness_masks[:12]:
+            print(f"  ~ instance {m['instance']} ({m['object']}) {m['cell']}: "
+                  f"{m['original_value']!r} vs {m['rebuilt_value']!r}")
+        if len(harness_masks) > 12:
+            print(f"  ~ ... and {len(harness_masks) - 12} more")
     for f_ in failures:
         print(f"  - {f_}")
     print(f"result json: {out_path}")
-    return 0 if verdict == "PASS" else 1
+    return 0 if verdict in ("PASS", "PASS_WITH_MASKS") else 1
 
 
 if __name__ == "__main__":

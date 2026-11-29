@@ -173,7 +173,7 @@ fi
 VERDICT="$(python3 -c "import json; print(json.load(open('$RESULT'))['verdict'])")"
 DURATION=$(($(date +%s) - START))
 
-if [ "$PB_RC" != 0 ] || [ "$VERDICT" != "PASS" ]; then
+if [ "$PB_RC" != 0 ] || [ "$VERDICT" = "FAIL" ]; then
     echo ""
     echo "=== VERDICT: FAIL (behavioral divergence — original vs IDE artifact) ==="
     echo "  These are REAL generation bugs: the IDE compile proved the yyp+igor"
@@ -182,6 +182,18 @@ if [ "$PB_RC" != 0 ] || [ "$VERDICT" != "PASS" ]; then
     echo "  result: $RESULT"
     echo "  extract chain-of-custody: $EXTRACT_DIR/extract-report.json"
     exit 1
+fi
+
+if [ "$VERDICT" = "PASS_WITH_MASKS" ]; then
+    MASK_COUNT="$(python3 -c "import json; print(len(json.load(open('$RESULT')).get('harness_masks', [])))")"
+    echo ""
+    echo "=== VERDICT: PASS_WITH_MASKS — IDE artifact behaviorally identical to donor"
+    echo "    modulo $MASK_COUNT documented cross-generation harness-artifact masks (${DURATION}s) ==="
+    echo "  Every masked cell is enumerated with instance/cell/values/justification in"
+    echo "  the result json harness_masks key — read it before trusting this verdict."
+    echo "  result: $RESULT"
+    echo "  extract chain-of-custody: $EXTRACT_DIR/extract-report.json"
+    exit 0
 fi
 
 echo ""

@@ -272,7 +272,13 @@ REQUIRED_SIDE = {
     "completed": (bool,),
     "save_facts": (dict,),
 }
-VALID_VERDICTS = ("PASS", "FAIL")
+VALID_VERDICTS = ("PASS", "PASS_WITH_MASKS", "FAIL")
+# final-fixwave I1: PASS_WITH_MASKS means zero genuine failures with nonzero
+# documented harness-artifact masks. The verdict/mask relationship is pinned
+# BOTH ways so neither state can lie: PASS_WITH_MASKS requires a non-empty
+# harness_masks list; PASS and FAIL require it empty or absent.
+REQUIRED_MASK_KEYS = ("instance", "object", "cell",
+                      "original_value", "rebuilt_value", "justification")
 
 
 def validate_result(result_path):
@@ -293,6 +299,26 @@ def validate_result(result_path):
     if "verdict" in data and isinstance(data.get("verdict"), str) \
             and data["verdict"] not in VALID_VERDICTS:
         problems.append(f"verdict value {data['verdict']!r} not in {VALID_VERDICTS}")
+    hm = data.get("harness_masks")
+    if hm is not None and not isinstance(hm, list):
+        problems.append("harness_masks present but not a list")
+        hm = None
+    verdict = data.get("verdict")
+    if verdict == "PASS_WITH_MASKS":
+        if hm is None or len(hm) == 0:
+            problems.append("verdict PASS_WITH_MASKS requires a non-empty harness_masks list")
+    elif verdict in ("PASS", "FAIL"):
+        if isinstance(hm, list) and len(hm) > 0:
+            problems.append("verdict %s with a non-empty harness_masks list is inconsistent — "
+                            "mask-bearing results must verdict PASS_WITH_MASKS" % verdict)
+    if isinstance(hm, list):
+        for i, entry in enumerate(hm):
+            if not isinstance(entry, dict):
+                problems.append("harness_masks[%d] is not an object" % i)
+                continue
+            missing_keys = [k for k in REQUIRED_MASK_KEYS if k not in entry]
+            if missing_keys:
+                problems.append("harness_masks[%d] missing keys: %s" % (i, missing_keys))
     for side in ("orig", "rebuilt"):
         side_data = data.get(side)
         if not isinstance(side_data, dict):
