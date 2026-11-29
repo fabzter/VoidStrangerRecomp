@@ -11,7 +11,9 @@ Usage:
                                     [--work DIR] [--name void_stranger]
                                     [--timeout 900]
 Writes <work>/build-report.json and prints the verdict lines. Exit 0 on
-success (compile verdict green AND signed artifact produced), 1 otherwise.
+success (compile verdict green AND signed artifact produced AND zero unmapped
+generation entries — unmapped content failing fast before the compile),
+1 otherwise.
 
 Detachment: designed to be launched itself as a background process
 (start_new_session / launchd) — the compile inside is additionally detached
@@ -65,6 +67,23 @@ def run_pipeline(project_dir=None, work_dir=None, name="void_stranger",
     if not skip_generate:
         gen_report = generate_fn(outdir=project_dir)
     report["generate_report"] = gen_report
+
+    # final-fixwave M1: a generation report carrying unmapped entries means
+    # tree content failed to map into the project — content silently absent
+    # from the artifact. That is a correctness defect, never a warning: the
+    # pipeline FAILS FAST before the compile (a compile of incomplete content
+    # is wasted minutes, and the compile verdict cannot see the loss — the
+    # compiler compiles what it is given). skip_generate bypasses generation
+    # entirely, so no report exists to judge (documented semantics).
+    unmapped = (gen_report or {}).get("unmapped") or []
+    if unmapped:
+        report["unmapped_count"] = len(unmapped)
+        report["error"] = (
+            "generation produced %d unmapped entr%s — content silently absent "
+            "from the artifact; refusing to compile incomplete input. First: %s"
+            % (len(unmapped), "y" if len(unmapped) == 1 else "ies", unmapped[0]))
+        report["duration_s"] = time.time() - started
+        return report
 
     compile_report = compile_fn(project_dir, work_dir=work_dir)
     report["compile_report"] = (

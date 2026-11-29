@@ -722,6 +722,61 @@ def main():
     check(isinstance(result2, dict) and result2.get("success") is False,
           "(b2) pipeline reports failure on compile errors")
 
+    # (b3) final-fixwave M1: a generation report carrying unmapped entries is a
+    # pipeline FAILURE — content silently absent from the artifact must never
+    # exit 0. Fail-fast: compile never even starts (a compile of incomplete
+    # content is wasted minutes).
+    calls3 = []
+
+    def fake_generate_unmapped(outdir=None):
+        calls3.append(("generate", outdir))
+        return {"unmapped": [{"kind": "script", "file": "gml_GlobalScript_scr_x.gml",
+                              "why": "no scaffold script dir matches"}]}
+
+    def fake_compile_never3(project_dir, work_dir=None, **kw):
+        calls3.append(("compile", project_dir))
+
+        class R:
+            pass
+        r = R()
+        r.success = True
+        r.gml_errors = []
+        r.other_errors = []
+        r.artifacts = {}
+        r.rc = 0
+        r.log_path = FX_SUCCESS
+        return r
+
+    def fake_collect_never3(name="void_stranger", **kw):
+        calls3.append(("collect", name))
+        return app_path_fake
+
+    result3 = build_app.run_pipeline(projfix, work_dir=workfix,
+                                     generate_fn=fake_generate_unmapped,
+                                     compile_fn=fake_compile_never3,
+                                     collect_fn=fake_collect_never3)
+    order3 = [c[0] for c in calls3]
+    check("compile" not in order3 and "collect" not in order3,
+          "(b3) unmapped generation entries fail fast: compile+collect never run (got %r)" % order3)
+    check(isinstance(result3, dict) and result3.get("success") is False,
+          "(b3) pipeline reports failure on unmapped entries")
+    check(isinstance(result3, dict) and result3.get("error") and "unmapped" in str(result3["error"]),
+          "(b3) failure error names the unmapped entries (got %r)"
+          % (result3.get("error") if isinstance(result3, dict) else result3,))
+    check(isinstance(result3, dict) and result3.get("unmapped_count") == 1,
+          "(b3) report carries the unmapped entry count (got %r)"
+          % (result3.get("unmapped_count") if isinstance(result3, dict) else result3,))
+
+    # (b4) inverse control: empty unmapped still succeeds (b1 already proves
+    # this, but pin the explicit empty-list case against the new gate)
+    calls4 = []
+    result4 = build_app.run_pipeline(projfix, work_dir=workfix,
+                                     generate_fn=fake_generate,
+                                     compile_fn=fake_compile,
+                                     collect_fn=fake_collect)
+    check(isinstance(result4, dict) and result4.get("success") is True,
+          "(b4) empty unmapped list keeps the pipeline green (control)")
+
     shutil.rmtree(tmp, ignore_errors=True)
 
     # ------------------------------------------------------------------
