@@ -47,7 +47,7 @@ import time
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-RUNTIME_VERSION = "runtime-2024.14.2.255"
+RUNTIME_VERSION = "runtime-2024.14.2.256"
 RUNTIME_ROOT = os.path.join(
     "/Users/Shared/GameMakerStudio2/Cache/runtimes", RUNTIME_VERSION)
 IGOR_BIN = os.path.join(RUNTIME_ROOT, "bin/igor/osx/arm64/Igor")
