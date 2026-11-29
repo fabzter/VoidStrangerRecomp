@@ -193,6 +193,49 @@ The gate is strong where it looks and blind where it doesn't. Honest list:
    1337. Behavior that only diverges under other seeds or input timings is
    invisible until the suite grows variants.
 
+## The IDE-artifact diff — the same comparison one generation up (task 8)
+
+`tools/verify/ide_diff.sh` runs the SAME playback comparison with the donor's
+seat taken by the Igor-compiled artifact instead of the donor+patch rebuild:
+
+```
+tools/verify/ide_diff.sh [--source DIR] [--out DIR] [--suite FILE]
+```
+
+The GameMaker IDE compile of the regenerated `yyp/` produces a modern
+2024.14-generation blob named `game.ios` inside the packaged `.app` — same IFF
+FORM/GEN8 format as data.win, so butterscotch consumes it verbatim (verified:
+loads, all rooms structurally identical, unknown newer chunks skipped
+harmlessly). Stage 1 (`ide_extract.py`) extracts it byte-verbatim as `data.win`
+plus the compiled audiogroup `.dat` files **by their compiled names** — the
+2024.14 AGRP chunk carries per-entry path strings butterscotch resolves
+(`audiogroup_music.dat`/`audiogroup_soundeffects.dat`; the pre-2024.14 donor has
+name-only entries, hence its numbered layout) — plus the csv and the artifact's
+own `options.ini`, with per-file sha256 chain-of-custody in
+`extract-report.json`. Stage 2 is `playback_diff.py` unchanged. Stage 3
+validates the result json against the gate schema (exit 2 on contract breakage).
+
+Same exit codes (0 PASS / 1 divergence / 2 harness), artifacts in
+`out/ide-diff/<timestamp>/`. `--source` defaults to the newest compile output
+under `out/igor*/compile-*`, falling back to the machine-local installed app.
+
+What its verdict means (verified 2026-11-28): 11 of 12 dimensions identical —
+room sequence, runtime errors, frame budget, per-room frame counts, save
+structure/content, settings. The frame-dump dimension's divergences are
+root-caused and NOT behavioral:
+
+1. instance `depth` reads — a butterscotch harness artifact (upstream commit
+   `04425ce` gates layer-depth assignment off for >= 2024.14 blobs; generated
+   rooms provably carry correct depths; draw-order only, no logic impact);
+2. menu scroll-width — was the font-kerning generation gap, **fixed** in
+   T8-kerning (compiler transposes .yy kerning pairs; emission transposes;
+   79/79 pairs now exact in the compiled chunk).
+
+Host caveat: on this workstation the OMP bash watchdog kills long-running bash
+pipelines (exit 137) — `ide_diff.sh` cannot complete as one bash invocation
+here, though its stages are host-independent and were verified stage-for-stage
+via eval-driven orchestration. On a normal host it runs verbatim.
+
 ## Tamper proof (the gate does not rubber-stamp)
 
 Verified 2026-11-28 (full evidence in the task-7 report): inverting the sign

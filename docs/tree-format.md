@@ -27,6 +27,9 @@ tree/
   paths/<name>.json
   backgrounds/<name>.json+png
   extensions/steamworks.json
+  gml/gml_GlobalScript_enum_decls.gml   # synthesized (phase 3): canonical enum declarations, §1.2
+  roomcreationorder.json                # synthesized (phase 3): per-room flat instance creation order
+  fontkerning.json                      # synthesized (phase 3): donor FONT-chunk kerning pairs
 ```
 
 `gml/_provenance.json` is deliberately **NOT** part of this layout — see §3.
@@ -85,6 +88,46 @@ ergonomic layer with a proven reverse mapping.
   Both gates hold: `vstool rebuild` on the enriched tree recompiles 10,134/10,134
   roots with zero new failures vs baseline, and the butterscotch differential playback
   stays zero-diff.
+
+**Phase-3 layering note (enum canonicalization + beautification, 2026-11-28):** two
+later passes sit ON TOP of enrichment, each recording its own provenance section in
+`_enrichment.json` (`enum_canon`, then `enum_beautify` — the enrichment reverse map is
+never rewritten; layering is additive-by-contract):
+
+1. **Enum canonicalization** (`tools/yypgen/apply_enum_canon.py`): the IDE compiler
+   hard-errors on the decompiler's enum artifacts (inline duplicate declarations +
+   `UnknownEnum.Value_N` references), so every file's inline enum declarations are
+   stripped and every `UnknownEnum.Value_N` reference is resolved into the semantic
+   family enums or the slimmed synthetic `unknownvalue` catch-all. The single
+   canonical declaration block `tree/gml/gml_GlobalScript_enum_decls.gml` carries all
+   13 families with explicit integer values — it is a synthesized tree file with no
+   extraction counterpart (enums are compile-time constants; the data.win never
+   contains them), excluded from the tree count invariants by design, and rendered by
+   `tools/yypgen/enums.py` (never hand-edit — the corpus test drift-guards it).
+   Integer identity is the load-bearing invariant: `unknown_N` always means the
+   integer N, in every family.
+2. **Beautification** (`tools/yypgen/apply_enum_beautify.py`): evidence-driven
+   promotion of provable unknownvalue positions into six additional semantic families
+   (`battlestate`/`bstate`/`courtstate`/`fstate`/`e5state`/`tstate` —
+   `docs/enum-analysis.md` §6). Nine positions in two files are the documented
+   permanent residue (`unknownvalue` values 5/9/10); everything else the analysis
+   could prove is promoted.
+
+Two synthesized side tables also join the tree in phase 3 (both validated
+fail-closed against the tree at enrichment time, both consumed by yypgen only —
+the data.win rebuild path does not read them):
+
+- `tree/roomcreationorder.json` — the per-room flat instance creation order
+  extracted from the original data.win (661 rooms). The original serializes
+  instances in authored cross-layer order and the IDE compiler respects
+  `instanceCreationOrder` verbatim, so yypgen emits it into every room .yy —
+  probe-proven load-bearing for boot correctness.
+- `tree/fontkerning.json` — donor FONT-chunk kerning pairs (only `fnt_times`
+  carries any: 79 pairs, all amount −1). Unrecoverable from the extraction
+  chain (the font exporters never emitted it), so the canonical substrate is the
+  donor decode itself. yypgen emits it transposed into the .yy — the compiler
+  transposes kerning pairs into the chunk (experiment-proven), so transposed
+  emission round-trips exact.
 
 ### 1.3 Sprite meta.json schema
 
