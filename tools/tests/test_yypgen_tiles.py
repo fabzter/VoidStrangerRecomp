@@ -611,8 +611,10 @@ def main():
               "H2c: 659 instance-bearing rooms covered (got %d)" % bearing)
         check(rm0_bad is None,
               "H2d: rm_0 authored order exact — obj_game first (%s)" % (rm0_bad or "exact"))
-        check(divergent >= 600,
-              "H2e: authored order diverges from flat layer order in most rooms (%d)" % divergent)
+        check(divergent == 613,
+              "H2e: authored-order divergence census EXACTLY 613/659 instance-bearing "
+              "rooms — exact stable count, soft bounds hide silent order-table drift "
+              "(got %d)" % divergent)
         check(not order_yy_bad,
               "H2f: generated .yy instanceCreationOrder == authored order everywhere "
               "(%d rooms off%s)" % (len(order_yy_bad), "" if not order_yy_bad
