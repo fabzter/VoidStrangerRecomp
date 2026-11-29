@@ -167,8 +167,10 @@ claims per dimension, so future readers know exactly what is and isn't proven:
   (manual semantics are generation-independent). The scroll-width divergences
   turned out downstream of the depth bug and died with it. End-to-end playback
   verdict: **PASS with zero masks** (was 35), including byte-identical
-  end-of-suite dumps. NOTE: a rebase on upstream butterscotch reintroduces the
-  gate — re-revert after any rebase.
+  end-of-suite dumps. The fix lives on branch `vs-harness` in
+  `spikes/butterscotch-vs` (`VSHARNESS-NOTES.md` in that repo is the rebase
+  contract: any upstream rebase must re-verify the gate stays removed — the
+  differential gate's harness-mask count is the tripwire).
 - **Creation-order enrichment ImportError fallback** (`tiles.py`): if
   `treebuilder.enrich_creation_order` cannot be imported, generation silently
   degrades to flat-layer order (the pre-fix, boot-killing behavior),
