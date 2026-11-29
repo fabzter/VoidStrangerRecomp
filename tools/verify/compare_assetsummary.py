@@ -9,9 +9,13 @@ Verdicts:
   FONT:    every tree font present in the compiled output with glyphCount
            matching the extraction csv, the full per-glyph table exact,
            displayName/emSize/charset/antiAliasing/ascender exact, texture
-           dims exact. A font whose compiled glyph table is EMPTY or whose
-           texture vanished = COMPILER STRIPPING — the texture-font strategy
-           failed for it (fallback decision evidence). Per-font status lines.
+           dims exact, and (T8-kerning) the kerning pair multiset exact
+           against the donor truth in tree/fontkerning.json — the wholesale
+           kerning loss the T8 playback diff exposed (compiled 0 vs donor 79)
+           is a first-class divergence shape. A font whose compiled glyph
+           table is EMPTY or whose texture vanished = COMPILER STRIPPING —
+           the texture-font strategy failed for it (fallback decision
+           evidence). Per-font status lines.
   SHDR:    every tree shader present with GLSL_ES vertex+fragment source
            hashes matching the tree glsl files verbatim.
   EXTN:    informational — the original ships the steamworks dll entries;
@@ -116,7 +120,34 @@ def _num(v):
         return float("nan")
 
 
-def font_field_divergences(meta, rows, cf, ascender_offset=0):
+def canonical_kerning(pairs):
+    """canonical sorted triples of a kerningPairs list — the order-insensitive
+    comparison unit (T8-kerning). The FONT chunk serializes kerning per-glyph
+    in glyph-table order; the .yy input order is cosmetic. Byte-exactness of
+    the compiled chunk follows from multiset equality + fixed record sizes
+    once the glyph tables themselves compare exact (which this comparator
+    verifies independently)."""
+    out = []
+    for p in pairs or []:
+        try:
+            out.append((int(p["first"]), int(p["second"]), int(p["amount"])))
+        except (KeyError, TypeError, ValueError):
+            out.append((-999999, -999999, -999999))  # malformed — diverges from any truth
+    return sorted(out)
+
+
+def _first_kerning_diff(got, want):
+    """first differing triple evidence — missing/spurious — for divergence lines."""
+    extra = [t for t in got if t not in want]
+    missing = [t for t in want if t not in got]
+    bits = []
+    if missing:
+        bits.append("missing first/second/amount %s" % (missing[0],))
+    if extra:
+        bits.append("spurious first/second/amount %s" % (extra[0],))
+    return (" — " + "; ".join(bits)) if bits else ""
+
+def font_field_divergences(meta, rows, cf, ascender_offset=0, kerning_pairs=None):
     """Full-field fidelity comparison of ONE compiled font entry (cf) against
     the tree extraction ground truth (meta json + glyph csv rows). Pure
     function — returns a list of divergence strings, empty when exact.
@@ -132,6 +163,13 @@ def font_field_divergences(meta, rows, cf, ascender_offset=0):
       rangeStart/rangeEnd — derived: min/max glyph character. In this game
         every font spans 32..9647 where 9647 is the mandatory default
         character, so derived == original exactly; documented semantics.
+      kerningPairs — the donor-truth pair list for this font (the
+        tree/fontkerning.json content, T8-kerning), passed as kerning_pairs.
+        None means "unknown — skip" for legacy callers; an explicit list —
+        empty or not — is compared canonically. A compiled entry lacking the
+        kerningPairs key (a legacy dump) is clean only when the truth is
+        empty; the wholesale kerning loss the T8 playback diff exposed is a
+        first-class divergence.
     """
     status = []
     if cf.get("glyphCount") == 0 or not cf.get("glyphs"):
@@ -183,6 +221,24 @@ def font_field_divergences(meta, rows, cf, ascender_offset=0):
         status.append("texture dims %sx%s != extraction %sx%s" % (
             cf.get("textureWidth"), cf.get("textureHeight"),
             meta["texture"]["boundingWidth"], meta["texture"]["boundingHeight"]))
+    # kerning fidelity (T8-kerning): canonical multiset comparison against
+    # the donor truth. skipped only when the caller passes no truth at all
+    # (legacy callers) — kerning_pairs=None never masks a regression because
+    # compare() always passes the artifact content.
+    if kerning_pairs is not None:
+        want_kern = canonical_kerning(kerning_pairs)
+        cf_kern = cf.get("kerningPairs")
+        if cf_kern is None:
+            if want_kern:
+                status.append("kerningPairs absent from compiled dump but donor truth "
+                              "carries %d pairs (the original T8 regression shape)"
+                              % len(want_kern))
+        else:
+            got_kern = canonical_kerning(cf_kern)
+            if got_kern != want_kern:
+                status.append("kerningPairs diverge: compiled %d pairs != donor truth %d pairs%s"
+                              % (len(got_kern), len(want_kern),
+                                 _first_kerning_diff(got_kern, want_kern)))
     return status
 
 
@@ -214,6 +270,18 @@ def compare(game_ios, summary_path, tree_dir=TREE, json_out=None):
     if not offsets:
         bad("ascenderOffset ground truth unavailable (SplitGM details files) — "
             "the fidelity comparison cannot run")
+
+    # kerning ground truth lives ONLY in tree/fontkerning.json (T8-kerning —
+    # the donor FONT-chunk decode, enriched by enrich_font_kerning.py; the
+    # extraction chain provably never carried kerning). Same consume-the-
+    # emitter's-source discipline as ascenderOffset above.
+    try:
+        kerning_truth = _fonts_mod.load_font_kerning(tree_dir) or {}
+    except Exception:
+        kerning_truth = {}
+    if not kerning_truth:
+        bad("font kerning ground truth unavailable (tree/fontkerning.json) — "
+            "the kerning fidelity comparison cannot run")
 
     # ---------- chunk inventory (independent raw parse) ----------
     try:
@@ -255,7 +323,8 @@ def compare(game_ios, summary_path, tree_dir=TREE, json_out=None):
             report["fonts"][name] = "STRIPPED"
             continue
         status = font_field_divergences(meta, rows, cf,
-                                        ascender_offset=offsets.get(name, 0))
+                                        ascender_offset=offsets.get(name, 0),
+                                        kerning_pairs=kerning_truth.get(name) or [])
         if status:
             font_problems.append((name, "; ".join(status)))
             report["fonts"][name] = "diverged: " + "; ".join(status[:2])
@@ -269,9 +338,11 @@ def compare(game_ios, summary_path, tree_dir=TREE, json_out=None):
         bad("font round-trip divergences (%d): first %s"
             % (len(font_problems), font_problems[0]))
     if not stripped and not font_problems:
+        kern_total = sum(len(kerning_truth.get(n) or []) for n in tree_fonts)
         ok("fonts round-trip exact: %d/%d texture-injected fonts reproduce "
-           "the extraction glyph tables + metadata verbatim in the compiled "
-           "FONT chunk" % (exact, len(tree_fonts)))
+           "the extraction glyph tables + metadata + donor kerning pairs "
+           "(%d pairs total) verbatim in the compiled FONT chunk"
+           % (exact, len(tree_fonts), kern_total))
 
     # ---------- chunk order fidelity (index-identity evidence) ----------
     # compiled bytecode references fonts/shaders by INDEX (e.g.

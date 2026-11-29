@@ -28,6 +28,18 @@ integration into generate.build():
       extraction, regenerateBitmap disabled (texture-font strategy), and the
       loud-report fallback list is EMPTY (a nonempty list means some font
       fell back to substitution — surfaced, never silent);
+  (K) font kerning pairs (task T8-kerning): tree/fontkerning.json carries the
+      donor FONT-chunk kerning (79 pairs on fnt_times, 24 glyphs, all amount
+      -1, zero pairs on the other 13 fonts); every kerning-bearing font .yy
+      emits kerningPairs TRANSPOSED (compile-probe-proven: the compiler maps
+      .yy first/second to chunk entry/glyph reversed, so transposed emission
+      round-trips to the donor-exact chunk) in canonical sorted order with
+      applyKerning 1, every kerning-free font emits kerningPairs [] with
+      applyKerning 0; the comparator full-field function detects kerning
+      tampers (added/missing/revalued pair); enrich_font_kerning validates
+      dumps fail-closed (duplicate keys, missing fonts, malformed entries all
+      refuse to write) while dangling glyph references are dropped+reported
+      per the brief's report-don't-force mandate;
   (B) backgrounds finding: tree/backgrounds/*.json are ALL tilesets
       (isTileset true) byte-identical names with tree/tilesets — the
       background asset class has zero non-tileset members, every room
@@ -433,6 +445,311 @@ def main():
                                      ascender_offset=offsets["fnt_eb"])
     check(any("glyph" in d.lower() for d in divs),
           "F10c: comparator detects a single-glyph table tamper (got %s)" % (divs or "none"))
+
+    # ==================================================================
+    # K. font kerning pairs (task T8-kerning)
+    #
+    # Donor FONT-chunk truth: ONLY fnt_times carries kerning — 79 pairs
+    # across 24 glyphs, every amount -1, every pair referencing glyphs
+    # present in the font's own glyph table (census 2026-11-28,
+    # out/kern/original-assetsummary.json). The extraction chain provably
+    # never carried kerning (ExportFonts_hardcoded.csx emits only glyph
+    # xywh/shift/offset), so the canonical substrate is the donor-decoded
+    # tree artifact tree/fontkerning.json — same role as
+    # tree/roomcreationorder.json (T7-order precedent).
+    # ==================================================================
+
+    # ---- K1: tree/fontkerning.json artifact shape + census invariants ----
+    fk_path = os.path.join(TREE, "fontkerning.json")
+    check(os.path.isfile(fk_path),
+          "K1a: tree/fontkerning.json exists (run enrich_font_kerning)")
+    fk = {}
+    if os.path.isfile(fk_path):
+        fk = json.load(open(fk_path, encoding="utf-8"))
+        fk_fonts = fk.get("fonts") or {}
+        check(sorted(fk_fonts) == font_names,
+              "K1b: fontkerning.json covers exactly the 14 tree fonts "
+              "(kerning-free fonts carry empty pair lists — explicit, never absent)")
+        times_pairs = (fk_fonts.get("fnt_times") or {}).get("pairs") or []
+        check(len(times_pairs) == 79,
+              "K1c: fnt_times carries exactly 79 kerning pairs (donor census) "
+              "(got %d)" % len(times_pairs))
+        check(len(set((fk_fonts.get("fnt_times") or {}).get("kerningGlyphs") or [])) == 24,
+              "K1d: fnt_times kerning spans exactly 24 distinct first-glyphs "
+              "(donor census) (got %d)" % len(set((fk_fonts.get("fnt_times") or {}).get("kerningGlyphs") or [])))
+        check(all(p["amount"] == -1 for p in times_pairs),
+              "K1e: every fnt_times kerning amount is -1 (donor census)")
+        check(all(not (fk_fonts.get(n) or {}).get("pairs") for n in font_names if n != "fnt_times"),
+              "K1f: all 13 other fonts carry zero kerning pairs (donor census)")
+        # canonical ordering + uniqueness inside the artifact itself
+        keys = [(p["first"], p["second"]) for p in times_pairs]
+        check(len(keys) == len(set(keys)),
+              "K1g: no duplicate (first,second) pair keys in the artifact")
+        check(keys == sorted(keys),
+              "K1h: artifact pairs are canonically ordered (sorted first-then-second)")
+
+    # ---- K2/K3: .yy emission — kerningPairs transposed per the probe-proven
+    # compiler orientation + applyKerning ----
+    kern_problems = []
+    fk_fonts = (fk.get("fonts") or {})
+    for name in font_names:
+        yy_path = os.path.join(YYP, "fonts", name, name + ".yy")
+        if not os.path.isfile(yy_path):
+            continue
+        yy = parse_lenient(yy_path)
+        want_pairs = (fk_fonts.get(name) or {}).get("pairs") or []
+        got = yy.get("kerningPairs")
+        if got is None:
+            kern_problems.append((name, "kerningPairs key missing"))
+            continue
+        # .yy shape: list of {amount, first, second} dicts
+        shape_bad = [p for p in got
+                     if not isinstance(p, dict)
+                     or sorted(p.keys()) != ["amount", "first", "second"]]
+        if shape_bad:
+            kern_problems.append((name, "kerningPairs entries not {amount,first,second}: %s"
+                                  % (shape_bad[0],)))
+        # ORIENTATION (compile-probe-proven, out/igor-t8kern): the compiler maps
+        # .yy (first=f, second=s) to chunk pair (glyph=s, entry=f). The artifact
+        # stores donor CHUNK truth, so correct emission is TRANSPOSED — .yy
+        # first = artifact second, .yy second = artifact first. Comparing .yy
+        # content therefore transposes it back into chunk space.
+        canon = sorted(((p.get("second"), p.get("first"), p.get("amount")) for p in got))
+        want_canon = sorted(((p["first"], p["second"], p["amount"]) for p in want_pairs))
+        if canon != want_canon:
+            kern_problems.append((name, "kerningPairs (transposed to chunk space) %d entries != artifact %d"
+                                  % (len(got), len(want_pairs))))
+        # canonical emission order: sorted by the emitted (.yy) keys
+        order_keys = [(p.get("first"), p.get("second")) for p in got]
+        if order_keys != sorted(order_keys):
+            kern_problems.append((name, "kerningPairs emission order not canonical"))
+        # orientation pin: the exact transposition — a specific donor pair
+        if name == "fnt_times" and want_pairs:
+            donor_pair = (44, 70, -1)  # comma-glyph + entry 'F' — kern "F,"
+            emitted = {(p.get("first"), p.get("second"), p.get("amount")) for p in got}
+            if (donor_pair[1], donor_pair[0], donor_pair[2]) not in emitted:
+                kern_problems.append((name, "orientation broken: .yy must emit (70,44,-1) "
+                                      "for donor chunk pair (44,70,-1) — compile probe "
+                                      "proved the compiler transposes"))
+            if donor_pair in emitted:
+                kern_problems.append((name, "untransposed emission regressed: .yy carries "
+                                      "the donor pair verbatim — would compile to the "
+                                      "transposed chunk (probe-proven loss)"))
+        # the applyKerning contract: 1 exactly when the font carries pairs
+        want_apply = 1 if want_pairs else 0
+        if yy.get("applyKerning") != want_apply:
+            kern_problems.append((name, "applyKerning %r != %r (pairs: %d)"
+                                  % (yy.get("applyKerning"), want_apply, len(want_pairs))))
+    check(not kern_problems,
+          "K2+K3: every font .yy emits the artifact kerningPairs transposed "
+          "(probe-proven compiler orientation — compiled chunk then reproduces "
+          "the donor verbatim), canonical order, {amount,first,second} shape, "
+          "applyKerning 1 exactly on kerning-bearing fonts (%d problems%s)" %
+          (len(kern_problems), "" if not kern_problems else "; first: %s" % (kern_problems[0],)))
+
+    # ---- K4: comparator kerning coverage — faithful zero, every tamper caught ----
+    if (fk_fonts.get("fnt_times") or {}).get("pairs"):
+        times_meta = json.load(open(os.path.join(TREE, "fonts", "fnt_times.json"), encoding="utf-8"))
+        times_rows = glyph_rows("fnt_times")
+        times_kern = fk_fonts["fnt_times"]["pairs"]
+        times_chars = sorted(r["character"] for r in times_rows)
+        tf_faithful = {
+            "displayName": times_meta["displayName"],
+            "emSize": str(float(times_meta["emSize"])),
+            "bold": times_meta["bold"], "italic": times_meta["italic"],
+            "charset": times_meta["charset"], "antiAliasing": times_meta["antiAliasing"],
+            "scaleX": times_meta["scaleX"], "scaleY": times_meta["scaleY"],
+            "ascender": times_meta["ascender"],
+            "ascenderOffset": offsets["fnt_times"],
+            "sdfSpread": 0, "lineHeight": 0,
+            "rangeStart": times_chars[0], "rangeEnd": times_chars[-1],
+            "glyphCount": len(times_rows),
+            "glyphs": [dict(r) for r in times_rows],
+            "textureWidth": times_meta["texture"]["boundingWidth"],
+            "textureHeight": times_meta["texture"]["boundingHeight"],
+            "kerningPairs": [dict(p) for p in times_kern],
+        }
+        k_divs = ca.font_field_divergences(times_meta, times_rows, dict(tf_faithful),
+                                           ascender_offset=offsets["fnt_times"],
+                                           kerning_pairs=times_kern)
+        check(not k_divs,
+              "K4a: comparator zero-divergent for a faithful kerning-bearing entry "
+              "(got %s)" % (k_divs or "none"))
+
+        def kern_divs(mutated, truth=None):
+            entry = dict(tf_faithful)
+            entry["glyphs"] = [dict(r) for r in times_rows]
+            if mutated is not None:
+                entry["kerningPairs"] = mutated
+            return ca.font_field_divergences(times_meta, times_rows, entry,
+                                             ascender_offset=offsets["fnt_times"],
+                                             kerning_pairs=times_kern if truth is None else truth)
+
+        # tamper 1: one pair missing
+        d1 = kern_divs([dict(p) for p in times_kern[:-1]])
+        check(any("kern" in d.lower() for d in d1),
+              "K4b: comparator detects a dropped kerning pair (got %s)" % (d1 or "none"))
+        # tamper 2: amount flipped
+        t2 = [dict(p) for p in times_kern]
+        t2[0]["amount"] = -7
+        d2 = kern_divs(t2)
+        check(any("kern" in d.lower() for d in d2),
+              "K4c: comparator detects a revalued kerning amount (got %s)" % (d2 or "none"))
+        # tamper 3: extra pair injected
+        t3 = [dict(p) for p in times_kern] + [{"first": 65, "second": 66, "amount": -1}]
+        d3 = kern_divs(t3)
+        check(any("kern" in d.lower() for d in d3),
+              "K4d: comparator detects an injected kerning pair (got %s)" % (d3 or "none"))
+        # tamper 4: pairs dropped entirely (empty list — the T8 regression itself)
+        d4 = kern_divs([])
+        check(any("kern" in d.lower() for d in d4),
+              "K4e: comparator detects the wholesale kerning loss "
+              "(the original T8 regression) (got %s)" % (d4 or "none"))
+        # tamper 5: order permutation must NOT diverge (canonical comparison)
+        t5 = list(reversed([dict(p) for p in times_kern]))
+        d5 = kern_divs(t5)
+        check(not any("kern" in d.lower() for d in d5),
+              "K4f: comparator is order-insensitive (canonical multiset comparison) "
+              "(false positives: %s)" % (d5 or "none"))
+        # legacy dump without kerning keys: a kerning-free font stays clean
+        no_kern_entry = dict(faithful)
+        no_kern_entry["glyphs"] = [dict(r) for r in rows]
+        d6 = ca.font_field_divergences(meta, rows, no_kern_entry,
+                                       ascender_offset=offsets["fnt_eb"])
+        check(not any("kern" in d.lower() for d in d6),
+              "K4g: legacy dumps (no kerningPairs key) do not false-positive on "
+              "kerning-free fonts (got %s)" % (d6 or "none"))
+
+    # ---- K5: enrich_font_kerning validation semantics (pure, synthetic dumps) ----
+    import importlib.util as _ilu2
+    spec2 = _ilu2.spec_from_file_location(
+        "enrich_font_kerning",
+        os.path.join(REPO, "tools", "treebuilder", "enrich_font_kerning.py"))
+    efk = _ilu2.module_from_spec(spec2)
+    try:
+        spec2.loader.exec_module(efk)
+        efk_imported = True
+    except Exception as exc:
+        efk_imported = False
+        bad("K5a: enrich_font_kerning import raised: %r" % exc)
+    if efk_imported:
+        import tempfile
+        tmpd = tempfile.mkdtemp(prefix="kerning-enrich-test-")
+        # synthetic tree: two fonts with small glyph tables
+        stree = os.path.join(tmpd, "tree")
+        os.makedirs(os.path.join(stree, "fonts"))
+        syn_fonts = {
+            "fa": {"chars": [32, 65, 84]},
+            "fb": {"chars": [32, 66]},
+        }
+        for fname, spec_f in syn_fonts.items():
+            with open(os.path.join(stree, "fonts", fname + ".json"), "w") as fh:
+                json.dump({"name": fname}, fh)
+            with open(os.path.join(stree, "fonts", "glyphs_%s.csv" % fname), "w") as fh:
+                fh.write("character;x;y;w;h;shift;offset\n")
+                for c in spec_f["chars"]:
+                    fh.write("%d;0;0;5;8;5;0\n" % c)
+
+        def syn_dump(pairs_by_font):
+            fonts = []
+            for fname in sorted(syn_fonts):
+                fonts.append({
+                    "name": fname,
+                    "glyphs": [{"character": c} for c in syn_fonts[fname]["chars"]],
+                    "kerningPairs": [dict(p) for p in pairs_by_font.get(fname, [])],
+                })
+            dp = os.path.join(tmpd, "dump.json")
+            with open(dp, "w") as fh:
+                json.dump({"fonts": fonts}, fh)
+            return dp
+
+        good_pairs = {"fa": [{"first": 32, "second": 65, "amount": -1},
+                              {"first": 65, "second": 84, "amount": -1}]}
+        outp = os.path.join(tmpd, "fontkerning.json")
+        try:
+            stats = efk.enrich(syn_dump(good_pairs), stree, outp)
+            doc = json.load(open(outp))
+            ok_shape = (sorted(doc.get("fonts") or {}) == ["fa", "fb"]
+                        and doc["fonts"]["fa"]["pairs"] == sorted(good_pairs["fa"],
+                                                                  key=lambda p: (p["first"], p["second"]))
+                        and doc["fonts"]["fb"]["pairs"] == [])
+            check(ok_shape and stats.get("fonts_with_kerning") == ["fa"],
+                  "K5a: clean dump enriches — both fonts present, pairs canonical, "
+                  "kerning-free font explicit-empty")
+        except Exception as exc:
+            bad("K5a: clean dump enrich raised: %r" % exc)
+
+        def must_refuse(label, pairs_by_font):
+            refused = False
+            try:
+                efk.enrich(syn_dump(pairs_by_font), stree,
+                           os.path.join(tmpd, "should-not-write.json"))
+            except Exception:
+                refused = True
+            check(refused, "K5-%s: corrupt dump refused fail-closed" % label)
+
+        must_refuse("b-dup", {"fa": [{"first": 32, "second": 65, "amount": -1},
+                                      {"first": 32, "second": 65, "amount": -2}]})
+        # dangling pairs: NOT refused — dropped + reported (brief: report,
+        # don't force). The dropped pairs must land in the artifact's
+        # danglingDropped section and the stats, and the surviving pairs
+        # must still enrich.
+        dangling_stats = efk.enrich(
+            syn_dump({"fa": [{"first": 999, "second": 65, "amount": -1},
+                             {"first": 32, "second": 999, "amount": -1},
+                             {"first": 32, "second": 65, "amount": -1}]}),
+            stree, os.path.join(tmpd, "dangling.json"))
+        ddoc = json.load(open(os.path.join(tmpd, "dangling.json")))
+        surv = ddoc["fonts"]["fa"]["pairs"]
+        dropped = (ddoc.get("danglingDropped") or {}).get("fa") or []
+        check(surv == [{"first": 32, "second": 65, "amount": -1}]
+              and len(dropped) == 2 and dangling_stats.get("dangling_dropped") == 2,
+              "K5-cd: dangling pairs dropped+reported, clean pairs survive — "
+              "never forced, never silent (surviving %d, dropped %d)" % (len(surv), len(dropped)))
+        # missing font in dump: dump must cover every tree font
+        def missing_font_dump():
+            fonts = [{"name": "fa", "glyphs": [{"character": c} for c in syn_fonts["fa"]["chars"]],
+                      "kerningPairs": []}]
+            dp = os.path.join(tmpd, "dump-missing.json")
+            with open(dp, "w") as fh:
+                json.dump({"fonts": fonts}, fh)
+            return dp
+        refused = False
+        try:
+            efk.enrich(missing_font_dump(), stree, os.path.join(tmpd, "x.json"))
+        except Exception:
+            refused = True
+        check(refused, "K5-e: dump missing a tree font refused fail-closed")
+
+    # ---- K6: donor-dump regression — the live original asset summary must
+    # reproduce the artifact contents verbatim (self-authenticating chain:
+    # donor FONT chunk -> csx decode -> artifact) ----
+    donor_summary = os.path.join(REPO, "out", "kern", "original-assetsummary.json")
+    if os.path.isfile(donor_summary) and fk_fonts:
+        ds = json.load(open(donor_summary, encoding="utf-8"))
+        ds_fonts = {f["name"]: f for f in ds.get("fonts", [])}
+        reg_problems = []
+        for name in font_names:
+            df = ds_fonts.get(name)
+            if df is None:
+                reg_problems.append((name, "absent from donor dump"))
+                continue
+            got = sorted(((p["first"], p["second"], p["amount"]) for p in (df.get("kerningPairs") or [])))
+            want = sorted(((p["first"], p["second"], p["amount"]) for p in (fk_fonts.get(name) or {}).get("pairs") or []))
+            if got != want:
+                reg_problems.append((name, "donor dump pairs %d != artifact %d" % (len(got), len(want))))
+        check(not reg_problems,
+              "K6: tree/fontkerning.json == the live donor FONT-chunk decode verbatim "
+              "for all 14 fonts (%d problems%s)" %
+              (len(reg_problems), "" if not reg_problems else "; first: %s" % (reg_problems[0],)))
+    else:
+        if not os.path.isfile(donor_summary):
+            bad("K6: donor kerning census dump missing: %s — re-run ExportAssetSummary.csx" % donor_summary)
+
+    # ---- K7: build report visibility ----
+    fkrep = report.get("font_kerning")
+    check(isinstance(fkrep, dict) and fkrep.get("pairs_emitted") == 79,
+          "K7: build report font_kerning.pairs_emitted == 79 (got %r)" % (fkrep,))
 
     # ==================================================================
     # S. steamworks stub — census completeness

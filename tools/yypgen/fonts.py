@@ -7,6 +7,12 @@ Consumes:
   tree/fonts/glyphs_<name>.csv    extraction glyph metrics (one row per glyph:
                                   char;x;y;w;h;shift;offset — row 0 is the
                                   font summary header)
+  tree/fontkerning.json           donor FONT-chunk kerning pairs (T8-kerning —
+                                  enriched straight from an ExportAssetSummary
+                                  decode of the ORIGINAL data.win by
+                                  treebuilder/enrich_font_kerning.py; the
+                                  extraction chain provably never carried
+                                  kerning). Drives kerningPairs + applyKerning.
   spikes/splitgm-out/__SplitGM_Unrepresented/Fonts/*_<name>.details.txt
                                   extraction details — carries ascenderOffset,
                                   which the tree font jsons DROP (review I1a:
@@ -37,6 +43,16 @@ verbatim:
           character set — in the modern format `ranges` is authored-time
           metadata and the glyph table is authoritative, so faithfulness to
           the extraction means covering exactly the glyphs that exist.
+  kerningPairs: the donor truth TRANSPOSED in canonical sorted order —
+          {amount, first, second} per pair; the compiler maps .yy first/second
+          into chunk glyph/entry reversed (compile-probe-proven, see
+          build_kerning_pairs), so transposed emission round-trips to the
+          donor-exact chunk. applyKerning is 1 exactly when the font carries
+          pairs: the FONT chunk has no such flag, so the compile-probe
+          comparison of emitted-vs-donor pairs (the comparator's kerning
+          dimension) is the behavioral proof. Donor census 2026-11-28:
+          fnt_times alone carries 79 pairs / 24 glyphs, all amount -1; the
+          other 13 fonts carry none.
 
 Fallback (implemented, inactive unless the compile probe shows stripping):
 strategy="fallback" regenerates .yy files with fontName "Arial" +
@@ -107,6 +123,48 @@ def details_ascender_offsets():
     return offsets
 
 
+def load_font_kerning(tree_dir):
+    """tree/fontkerning.json -> {font: [{first,second,amount}]} — None when absent.
+
+    The donor FONT-chunk kerning lives in this canonical tree artifact
+    (T8-kerning; same role as roomcreationorder.json, T7-order). The
+    extraction chain provably never carried kerning — ExportFonts emits only
+    glyph xywh/shift/offset — so the artifact is enriched straight from an
+    ExportAssetSummary.csx decode of the DONOR data.win. Regenerate with:
+        ASSETSUMMARY_OUT=... UndertaleModCli load original/data.win -s tools/utmt/ExportAssetSummary.csx
+        python3 tools/treebuilder/enrich_font_kerning.py <dump.json>
+    """
+    path = os.path.join(tree_dir, "fontkerning.json")
+    if not os.path.isfile(path):
+        return None
+    with open(path, encoding="utf-8") as f:
+        doc = json.load(f)
+    return {name: [dict(p) for p in (v or {}).get("pairs") or []]
+            for name, v in doc.get("fonts", {}).items()}
+
+
+def build_kerning_pairs(pairs):
+    """the modern .yy kerningPairs list — {"amount","first","second"} dicts
+    in canonical sorted order, key order mirrored from the compile-proven
+    reference shape (amount first). The FONT chunk stores kerning per-glyph;
+    the .yy flat list is the compile input contract.
+
+    ORIENTATION — probe-proven 2026-11-28 (out/igor-t8kern): the compiler
+    maps .yy (first=f, second=s) to chunk pair (glyph=s, entry=f). The chunk
+    orientation is semantic: chunk (glyph X, entry Y) means kern when Y
+    precedes X — donor pair (44=comma-glyph, 70='F') is the typographically
+    correct "F followed by comma tightens". The artifact stores DONOR CHUNK
+    truth, so emission transposes: .yy first = pair's second, .yy second =
+    pair's first. Verified: identity emission round-trips to exactly the
+    transposed chunk (pure transposition, 79/79 pairs, compile probe 1)."""
+    out = []
+    for p in sorted(pairs, key=lambda q: (q["second"], q["first"])):
+        out.append({"amount": int(p["amount"]),
+                    "first": int(p["second"]),
+                    "second": int(p["first"])})
+    return out
+
+
 def tree_font_names(tree_dir):
     fd = os.path.join(tree_dir, "fonts")
     return sorted(os.path.splitext(f)[0]
@@ -170,7 +228,8 @@ def build_glyphs(rows):
     return glyphs
 
 
-def build_font_yy(name, meta, rows, strategy="texture", ascender_offset=0):
+def build_font_yy(name, meta, rows, strategy="texture", ascender_offset=0,
+                  kerning_pairs=None):
     """GMFont .yy in the modern rv2.0 shape.
 
     strategy "texture":  pin the extraction artifacts (regenerateBitmap false,
@@ -179,11 +238,17 @@ def build_font_yy(name, meta, rows, strategy="texture", ascender_offset=0):
                          Arial; the glyph table/atlas become dead weight the
                          compiler replaces. Loudly reported by inject()."""
     texture = strategy == "texture"
+    kerning_pairs = kerning_pairs or []
     return {
         "$GMFont": "",
         "%Name": name,
         "AntiAlias": int(meta["antiAliasing"]),
-        "applyKerning": 0,
+        # applyKerning: the .yy contract is 1 exactly when the font carries
+        # kerning pairs — GameMaker's font editor documents it as the toggle
+        # gating in-game kerning application; the compiled FONT chunk has no
+        # such flag, so the compile-probe comparison of the emitted pairs
+        # against the donor decode is the proof of correct behavior.
+        "applyKerning": 1 if kerning_pairs else 0,
         "ascender": int(meta["ascender"]),
         "ascenderOffset": int(ascender_offset),
         "bold": bool(meta["bold"]),
@@ -197,7 +262,7 @@ def build_font_yy(name, meta, rows, strategy="texture", ascender_offset=0):
         "includeTTF": False,
         "interpreter": 0,
         "italic": bool(meta["italic"]),
-        "kerningPairs": [],
+        "kerningPairs": build_kerning_pairs(kerning_pairs),
         "last": 0,
         "lineHeight": 0,
         "maintainGms1Font": False,
@@ -242,6 +307,14 @@ def inject(project_dir, report, tree_dir=None, strategy="texture"):
 
     report.setdefault("font_fallbacks", [])
     offsets = details_ascender_offsets()
+    kerning = load_font_kerning(tree_dir)
+    kern_stats = {"artifact": "present" if kerning is not None else "missing",
+                  "fonts_with_kerning": [], "pairs_emitted": 0}
+    if kerning is None:
+        report["unmapped"].append(
+            {"kind": "font-kerning", "file": "fontkerning.json",
+             "why": "kerning artifact missing — emitting empty kerningPairs; "
+                    "run tools/treebuilder/enrich_font_kerning.py"})
     created = 0
     entries = []
     for name in names:
@@ -275,9 +348,14 @@ def inject(project_dir, report, tree_dir=None, strategy="texture"):
             shutil.rmtree(d)
         os.makedirs(d)
         shutil.copyfile(png_path, os.path.join(d, name + ".png"))
+        pairs = (kerning or {}).get(name) or []
         _write_json(os.path.join(d, name + ".yy"),
                     build_font_yy(name, meta, rows, strategy=use_strategy,
-                                  ascender_offset=offsets.get(name, 0)))
+                                  ascender_offset=offsets.get(name, 0),
+                                  kerning_pairs=pairs))
+        if pairs:
+            kern_stats["fonts_with_kerning"].append(name)
+            kern_stats["pairs_emitted"] += len(pairs)
         if use_strategy == "fallback":
             report["font_fallbacks"].append(
                 {"font": name,
@@ -288,6 +366,7 @@ def inject(project_dir, report, tree_dir=None, strategy="texture"):
         created += 1
     report["fonts_injected"] = created
     report["font_strategy"] = strategy
+    report["font_kerning"] = kern_stats
 
     yyp_path = os.path.join(project_dir, "void_stranger.yyp")
     ro_path = os.path.join(project_dir, "void_stranger.resource_order")

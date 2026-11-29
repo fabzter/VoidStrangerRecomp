@@ -69,6 +69,28 @@ foreach (var font in Data.Fonts)
             shift = g.Shift, offset = g.Offset
         });
     }
+    // Kerning (task T8-kerning): the FONT chunk stores kerning PER GLYPH —
+    // glyph X's Kerning list carries entries (Character Y, ShiftModifier)
+    // meaning the pair (X,Y) shifts advance by ShiftModifier. Exported as a
+    // flat list in canonical order (sorted first-then-second) so comparisons
+    // are deterministic across serialization generations regardless of how
+    // each compiler sequences the serialized glyph table.
+    var kernPairs = new List<int[]>();
+    int kernGlyphCount = 0;
+    foreach (var g in font.Glyphs)
+    {
+        if (g.Kerning == null || g.Kerning.Count == 0) continue;
+        kernGlyphCount++;
+        foreach (var k in g.Kerning)
+        {
+            kernPairs.Add(new int[] { (int)g.Character, (int)k.Character, (int)k.ShiftModifier });
+        }
+    }
+    var sortedKerning = kernPairs
+        .OrderBy(k => k[0])
+        .ThenBy(k => k[1])
+        .Select(k => new { first = k[0], second = k[1], amount = k[2] })
+        .ToList();
     fonts.Add(new
     {
         name = N(font.Name),
@@ -87,6 +109,9 @@ foreach (var font in Data.Fonts)
         rangeStart = font.RangeStart,
         rangeEnd = font.RangeEnd,
         glyphCount = font.Glyphs.Count,
+        kerningPairCount = sortedKerning.Count,
+        kerningGlyphCount = kernGlyphCount,
+        kerningPairs = sortedKerning,
         textureWidth = font.Texture?.BoundingWidth,
         textureHeight = font.Texture?.BoundingHeight,
         glyphs = glyphs
