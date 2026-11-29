@@ -245,6 +245,33 @@ def main():
     check(rep.to_dict()["verdict"] == "PASS" and isinstance(rep.summary(), str),
           "H1h BootReport serializes (to_dict) and summarizes")
 
+    # H1-M2 (final-fixwave): the PASS evidence must be window-relative, never
+    # an absolute "zero errors after Run_Start" claim — runtime errors first
+    # surfacing after the observation window escape the gate by design, and
+    # the report must carry the window that was actually observed.
+    check(hasattr(rep, "observation_s") and rep.observation_s is not None and rep.observation_s >= 0,
+          "H1i BootReport carries observation_s — the measured post-detection "
+          "observation window (got %r)" % getattr(rep, "observation_s", "<absent>"))
+    check("observation_s" in rep.to_dict(),
+          "H1j observation_s serialized in to_dict")
+    summ = rep.summary()
+    check("window" in summ or "observation" in summ,
+          "H1k summary() discloses the observation window — the PASS is "
+          "window-relative, never an absolute claim (got %r)" % summ)
+
+    # H1-M2b: with a nonzero settle, the measured observation is at least the
+    # settle time — evidence the window is real, not decorative.
+    world1b = FakeWorld(pre_pids=(39000,), boot_pids=(40002,))
+    launch1b = make_fake_launch(FX_PASS, world1b)
+    rep1b = bootcheck.verify(
+        fake_app, timeout=10, out_dir=os.path.join(scratch, "h1b"),
+        screenshot=False, settle=0.5, poll_interval=0.02,
+        launch_fn=launch1b, pids_fn=world1b.pids, kill_fn=world1b.kill,
+        sign_check_fn=lambda app: True)
+    check(rep1b.verdict == "PASS" and rep1b.observation_s is not None and rep1b.observation_s >= 0.45,
+          "H1l settle=0.5 yields observation_s >= ~settle (measured, got %r)"
+          % getattr(rep1b, "observation_s", "<absent>"))
+
     # H2: csv-failure boot -> FAIL csv-missing
     world2 = FakeWorld()
     launch2 = make_fake_launch(FX_CSV, world2)

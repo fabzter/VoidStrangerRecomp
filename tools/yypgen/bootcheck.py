@@ -24,7 +24,15 @@ Facts encoded here (controller-verified 2026-11-28, boot probes):
    obj_game's Create execute there — so Entering-main-loop IS the
    room-entry signal the runner emits; there is no per-room log line.
 3. PASS criteria (brief): log shows Run_Start, reaches Entering main loop
-   (first-room entry), ZERO all-caps ERROR lines at/after Run_Start.
+   (first-room entry), ZERO all-caps ERROR lines at/after Run_Start INSIDE THE
+   OBSERVATION WINDOW. final-fixwave M2 correction: the original wording
+   overstated the claim — the poll loop exits the moment Entering-main-loop
+   appears and the log is parsed after settle (~1.5s default) + teardown, so
+   the window is measured (detection -> final parse), reported as
+   observation_s in BootReport/boot-report.json and disclosed in summary().
+   A runtime error first surfacing AFTER the window escapes the boot gate by
+   design; both real regressions caught on this branch fire in the first
+   frames, well inside it.
 4. Failure classes (brief): csv-missing / crash-before-start /
    runtime-GML-error. Signatures:
      csv-missing:        "ERROR!!! :: Failed to open file: voidstranger_data.csv"
@@ -353,13 +361,16 @@ class BootReport:
         self.boot_pids = kw.get("boot_pids", [])
         self.runner_died = kw.get("runner_died", False)
         self.error = kw.get("error")              # harness-level note, if any
+        self.observation_s = kw.get("observation_s")  # measured post-detection window (M2)
 
     def summary(self):
+        obs = ("observation_window=%.1fs" % self.observation_s) if self.observation_s is not None \
+            else "observation_window=none(no detection)"
         return ("verdict=%s class=%s run_start=%s main_loop=%s errors=%d "
-                "timed_out=%s runner_died=%s duration=%.1fs"
+                "timed_out=%s runner_died=%s duration=%.1fs %s"
                 % (self.verdict, self.failure_class, self.run_start,
                    self.entering_main_loop, len(self.errors),
-                   self.timed_out, self.runner_died, self.duration_s or -1))
+                   self.timed_out, self.runner_died, self.duration_s or -1, obs))
 
     def to_dict(self):
         return {
@@ -378,6 +389,7 @@ class BootReport:
             "timed_out": self.timed_out,
             "boot_pids": self.boot_pids,
             "runner_died": self.runner_died,
+            "observation_s": self.observation_s,
             "error": self.error,
         }
 
@@ -445,6 +457,7 @@ def verify(app_path, timeout=30, out_dir=None, screenshot=True, settle=1.5,
     #    a pid-set scan only at teardown would miss a crash-and-respawn race
     #    and gives no liveness evidence at all.
     detected = None
+    detected_at = None
     timed_out = True
     tracked = set()
     deadline = started + timeout
@@ -458,10 +471,12 @@ def verify(app_path, timeout=30, out_dir=None, screenshot=True, settle=1.5,
                 content = ""
             if MARKER_ENTERING in content:
                 detected = "main-loop"
+                detected_at = time.time()
                 timed_out = False
                 break
             if MARKER_ERROR_FAST in content:
                 detected = "error"
+                detected_at = time.time()
                 timed_out = False
                 break
         time.sleep(poll_interval)
@@ -496,6 +511,15 @@ def verify(app_path, timeout=30, out_dir=None, screenshot=True, settle=1.5,
     # 8. final parse + verdict. Classification precedence csv > runtime >
     # crash: error signatures explain a death when both are present; only a
     # death with NO error signature lands in crash-before-start.
+    # final-fixwave M2: the PASS claim is window-relative. The observation
+    # window is measured — detection timestamp to final log parse — and
+    # reported, never implied absolute: a runtime error first surfacing after
+    # this window escapes the boot gate BY DESIGN (both real regressions on
+    # this branch fired in the first frames; probe evidence puts errors ~10
+    # lines after Entering-main-loop). The window must be visible in every
+    # PASS the gate prints.
+    observation_end = time.time()
+    observation_s = ((observation_end - detected_at) if detected_at is not None else None)
     if os.path.isfile(log_path):
         parsed = parse_log(log_path)
     else:
@@ -522,6 +546,7 @@ def verify(app_path, timeout=30, out_dir=None, screenshot=True, settle=1.5,
         timed_out=timed_out,
         boot_pids=boot_pids,
         runner_died=runner_died,
+        observation_s=observation_s,
     )
 
 
