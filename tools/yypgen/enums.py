@@ -219,6 +219,148 @@ def write_canonical_decls():
 
 
 # ---------------------------------------------------------------------------
+# Task-9 enum beautification — semantic promotion of the unknownvalue residue.
+#
+# The canon pass synthesized unknownvalue.unknown_N conservatively; the census
+# of the live corpus (310 references in 59 files, per-value counts matching
+# docs/enum-analysis.md §6 exactly) resolves into SIX INDEPENDENT small-int
+# state machines plus a permanent residue. These tables are the evidence
+# tables the beautification pass applies; the derivation chain (per-member
+# evidence strength, the pstate-lineage argument for tstate, the floor-state
+# chain for fstate, ...) lives in docs/enum-analysis.md §6.
+#
+# INTEGER IDENTITY is the only correctness contract: every promoted member's
+# declared integer equals the unknownvalue token it replaces (enums compile
+# to bare integers — the rewrite is semantics-neutral by construction, and
+# the data.win differential + boot gates prove it end-to-end).
+# ---------------------------------------------------------------------------
+
+BEAUTIFY_TABLES = {
+    # enemy_battle_state (battle dummy/dreamXI/lev/dreamIII clones) and
+    # prin_state (obj_dream_battle) — ONE machine proven by identical
+    # transition logic, taunt-table ordering, and the 4-vs-6 damage split
+    # (normal vs berserk heavy hit) in every clone's Alarm_5.
+    "battlestate": {
+        0: "intro", 1: "wait", 2: "exhausted", 3: "charge", 4: "attack",
+        5: "defeat", 6: "berserk", 7: "stalemate",
+    },
+    # obj_baal/obj_cifer/obj_zero `.state` — the demon-court boss machine,
+    # driven by obj_demoncourt's alarms and the two end cutscenes.
+    # `exit` rejected (GML statement keyword) — leave/leavestart instead.
+    "bstate": {
+        0: "idle", 1: "leavestart", 2: "perform", 3: "posestart",
+        4: "leave", 5: "arrive", 6: "pose", 7: "hidden",
+    },
+    # obj_court backdrop curtain machine — vestigial (obj_court is never
+    # placed in any room) but behaviorally unambiguous in its Step event.
+    "courtstate": {0: "opening", 2: "closing", 6: "open", 7: "closed"},
+    # fragile floor tiles (glassfloor/bombfloor/explofloor o_state) — the
+    # "separate unrated floor enum" the canon analysis §3b footnote/§5-q4 excluded.
+    "fstate": {0: "intact", 6: "triggered", 7: "reset", 8: "shatter", 14: "exploding"},
+    # obj_enemy_5's private e_state machine. idle/dying mirror estate
+    # deliberately (same integer AND same meaning); contest is a dead
+    # vestigial devour branch (never written, `other` meaningless in Step).
+    "e5state": {0: "idle", 8: "contest", 10: "hit", 11: "dying"},
+    # obj_player_testtest — the prototype pstate. Exact integer+behavior
+    # matches with shipping pstate for 0/1/6/8/9 (free/attack/hit/falling/
+    # spawn) and 2-5 are THE PSTATE HOLES: the four directional move states
+    # the prototype's discrete grid movement used before shipping movement
+    # became free/continuous (answers enum-analysis §5.1).
+    "tstate": {
+        0: "free", 1: "attack", 2: "move_right", 3: "move_left", 4: "move_up",
+        5: "move_down", 6: "hit", 7: "blocked", 8: "falling", 9: "spawn",
+    },
+}
+
+# Declaration order: the original six byte-identical first, then unknownvalue
+# (slimmed to the residue), then the six semantic families. unknownvalue
+# directly after menu_page preserves the historical block layout (and the
+# test harness invariant that the menu_page slice ends at enum unknownvalue).
+BEAUTIFY_FAMILY_ORDER = ["battlestate", "bstate", "courtstate", "fstate", "e5state", "tstate"]
+
+# Permanent residue — the references that NEVER promote (docs §6):
+#   unknown_5 x7 + unknown_10 x1: obj_player_testtest's `with(all) { e_state = ... }`
+#       broadcasts — machineless test-harness poking at every instance.
+#   unknown_9 x1: obj_menu_Create_0's special-row payload — dead data, the
+#       execute branch ignores the payload entirely.
+RESIDUE_UNKNOWNVALUES = (5, 9, 10)
+
+# File -> family classification. Every file not listed keeps its unknownvalue
+# references untouched (fail-closed: the apply pass aborts if a live
+# reference escapes both classification and the residue context).
+_BATTLE_CLONES = ("obj_battle_dummy", "obj_battle_dreamXI", "obj_battle_lev",
+                  "obj_dreamIII_battle", "obj_dream_battle")
+_FLOOR_OBJECTS = ("obj_glassfloor", "obj_bombfloor", "obj_explofloor")
+_BOSS_OBJECTS = ("obj_baal", "obj_cifer", "obj_zero")
+# demoncourt conductor alarms + the end cutscenes that write the bosses'
+# state inside with() — same bstate machine, NOT their own.
+_BSTATE_EXTRAS = {
+    "gml_Object_obj_demoncourt_Alarm_1.gml",
+    "gml_Object_obj_demoncourt_Alarm_3.gml",
+    "gml_Object_obj_demoncourt_Alarm_5.gml",
+    "gml_Object_obj_demoncourt_Alarm_8.gml",
+    "gml_Object_obj_cutscene_grayend_Step_0.gml",
+    "gml_Object_obj_cutscene_lillie_end_Step_0.gml",
+}
+
+
+def beautify_family(filename):
+    """The semantic family this file's unknownvalue references promote to,
+    or None when the file carries no promotable references. Per-file uniform
+    classification verified against the live corpus census (59 files, 310
+    refs): every file's unknownvalue uses interact with exactly one machine,
+    except obj_player_testtest_Step_0 (line-split — see beautify_line_family)
+    and obj_menu_Create_0 (pure residue)."""
+    if filename in _BSTATE_EXTRAS:
+        return "bstate"
+    if filename == "gml_GlobalScript_scr_chainreaction.gml":
+        return "fstate"  # reads ibombfloor.o_state — the floor machine
+    obj = object_family(filename)
+    if obj is None:
+        return None
+    if obj in _BATTLE_CLONES:
+        return "battlestate"
+    if obj in _BOSS_OBJECTS:
+        return "bstate"
+    if obj in _FLOOR_OBJECTS:
+        return "fstate"
+    if obj == "obj_court":
+        return "courtstate"
+    if obj == "obj_enemy_5":
+        return "e5state"
+    if obj == "obj_player_testtest":
+        return "tstate"
+    return None
+
+
+def beautify_line_family(filename, line_text):
+    """Line-level refinement for the ONE mixed file, obj_player_testtest's
+    Step event: references on lines interacting with `e_state` are the
+    with(all) broadcast writes — machineless test-harness poking, they stay
+    unknownvalue forever (docs §6). Everything else in the file is the
+    prototype player machine (tstate)."""
+    family = beautify_family(filename)
+    if family == "tstate" and object_family(filename) == "obj_player_testtest" \
+            and "e_state" in line_text:
+        return None
+    return family
+
+
+def write_beautified_decls():
+    """The post-beautification canonical declaration block: the original six
+    families byte-identical, unknownvalue slimmed to the permanent residue,
+    then the six semantic families. This render is the single source of truth
+    for tree/gml/gml_GlobalScript_enum_decls.gml — the corpus test pins the
+    live decls file byte-equal to it."""
+    blocks = [CANONICAL_DECLS[fam] for fam in _FAMILY_ORDER]
+    blocks.append(_render_unknownvalue(sorted(RESIDUE_UNKNOWNVALUES)))
+    for fam in BEAUTIFY_FAMILY_ORDER:
+        v2n = {v: [member] for v, member in sorted(BEAUTIFY_TABLES[fam].items())}
+        blocks.append(_render_enum(fam, v2n))
+    return "\n\n".join(blocks) + "\n"
+
+
+# ---------------------------------------------------------------------------
 # lexical machinery — vendored from tools/treebuilder/enrich.py.
 # (yypgen is the new pipeline layer; the treebuilder layer is frozen.
 #  The pass is one-shot — duplication beats cross-layer coupling.)

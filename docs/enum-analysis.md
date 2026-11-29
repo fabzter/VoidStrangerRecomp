@@ -288,6 +288,13 @@ the decompilation — untangle per the §2 warning before renaming anything in `
 
 ## 5. Values still unknown / open questions
 
+*(2026-11-28 addendum — questions 1, 3, 4 and 5 below are resolved in §6: the floor states form
+`fstate`, `prin_state` is one machine with the battle clones' `enemy_battle_state` forming
+`battlestate`, the menu value 9 is proven dead data, and the player-state holes 2–5 are the
+prototype's directional move states. Question 6's string cipher has since been decoded
+(`tree/textdb/decoded.csv`), which is exactly what enabled the §6 evidence. §5 stays as the
+historical record of the pre-beautification analysis.)*
+
 1. **Player states 2, 3, 4, 5, 24** — unused holes. Nothing reads or writes them in the entire
    codebase. They were presumably real states in early development (2–5 sit between SWORD and HIT,
    suggesting early combat states; 24 sits between STUMBLE and PETRIFIED, suggesting a scrapped
@@ -312,3 +319,172 @@ the decompilation — untangle per the §2 warning before renaming anything in `
    (`scrScript` rows like `'uZX6IZ'` for menu labels); the decode key lives somewhere in the
    startup scripts (`obj_begin` chain) and was not needed for this analysis, but unlocking it
    would firm up every ★★★★☆ menu/player-state name tied to UI text.
+
+---
+
+## 6. Beautification pass — the unknownvalue residue resolved (2026-11-28, task 9)
+
+The canonicalization pass (tasks 1/2) placed every value the family evidence could not prove
+into the conservative catch-all `enum unknownvalue` (members `unknown_N = N`, integer-identical
+by construction). This section resolves that residue: **310 references in 59 files**, census
+`unknown_5:52, unknown_6:44, unknown_0:41, unknown_4:38, unknown_1:29, unknown_2:24, unknown_7:22,
+unknown_14:21, unknown_3:19, unknown_8:12, unknown_11:4, unknown_10:2, unknown_9:2`.
+
+The core finding: the residue is not one enum at all. It is **six independent small-int state
+machines** the family tables structurally could not place (they were the *exclusion* objects of
+the canon pass — battle objects, floor objects, `obj_enemy_5`, `obj_player_testtest`), plus a
+permanent residue of genuinely machineless values. Every file's unknownvalue uses interact with
+exactly one machine (per-file uniform, verified against the live corpus), with exactly one mixed
+file (`obj_player_testtest_Step_0` — split line-level below). Promotions: 301 of 310 references.
+The string cipher being decoded since §5 was written (`tree/textdb/decoded.csv`, verified against
+known menu labels RESUME/SETTINGS with the row-offset `scrScript(N) = csv row N-1`) is what turned
+several machines from guesswork into proven evidence.
+
+### 6.1 `battlestate` — the dream-battle enemy-mood machine (129 references)
+
+`enemy_battle_state` in the four battle clones (`obj_battle_dummy`, `obj_battle_dreamXI`,
+`obj_battle_lev`, `obj_dreamIII_battle`) and `prin_state` in `obj_dream_battle` are **one
+machine**: identical transition logic in every clone's `Alarm_1` (the `{4,1}` attack alternation
+with `charge_buildup` counting to a forced 3 → 6 → 2 → 4 cycle), identical Step-event dispatch
+shape, identical taunt-table ordering `[0,1,4,5,3,6,2]` in every Step file, only sprite/script/
+flavor constants differing. In `obj_dream_battle` the princess IS the enemy side of the frame,
+which is why her machine is the enemy one under a different variable name. External reads/writes:
+none (verified — `enemy_battle_state` appears in exactly the 20 files of the 4 clones,
+`prin_state` in exactly the 5 files of `obj_dream_battle`).
+
+| Int | Member | Evidence |
+|---|---|---|
+| 0 | `battlestate.intro` | Create-event init (`battle_dummy_Create_0:43`); exited exactly once in battle_phase 0 when both actors reach their marks → 1 + `e_battle_reveal` + white flash + `snd_judgment` (Step walk-in); never re-entered. ★★★★☆ |
+| 1 | `battlestate.wait` | PASSIVE standoff: Step dispatch for 1 returns to `battle_phase 1` with NO attack; taunt line "[Princess' Wrath scorns you]" / "[Void Lord Bee waits for your next move]" — the enemy watching, not acting. Alternates with 4 in Alarm_1. ★★★★☆ |
+| 2 | `battlestate.exhausted` | **Proven by taunt text**: "[...] is exhausted... Now is your chance!" — the vulnerability window; sits after 6 in the cycle, uses `rest_buildup` bookkeeping in Alarm_1 before returning to 4. ★★★★★ |
+| 3 | `battlestate.charge` | **Proven by taunt text**: "[...] is readying an all-out attack!" / "gauges you"; forced write when `charge_buildup >= 3` in Alarm_1, immediately transitions to 6. ★★★★★ |
+| 4 | `battlestate.attack` | The NORMAL attack: every clone's Alarm_5 damage resolution splits 4 vs 6, with 4 dealing the normal damage (dummy 1, dreamXI 1010, dreamIII 3/99, dream_battle `g_hp 1`); taunt "lashes out!" / "leaps at you". `obj_battle_lev_Alarm_3` re-arms 4 explicitly while hp > 0. ★★★★★ |
+| 5 | `battlestate.defeat` | Written by every clone's Alarm_3 when enemy hp ≤ 0 together with the battle-end sequence (battle_phase 8 + fade); taunt "[Princess' Wrath] has finally subsided" — unreachable on the defeat path in most clones (enemyTimer frozen), leftover flavor for the same state. ★★★★☆ |
+| 6 | `battlestate.berserk` | The HEAVY attack: same Alarm_5 split, 6 dealing 7× the normal damage in dummy/prin/dreamIII (1111 vs 1010 in dreamXI); taunt "[...] is going berserk!" / "leaps at you with rage!"; reached only through 3's charge tell. ★★★★★ |
+| 7 | `battlestate.stalemate` | `prin_state`-only: written when `gshield_counter >= gshield_limit` — the player turtling behind DEFEND too long; Alarm_7 records outcome `ds_player_info[7,1] = 2` (distinct from win 0 / loss 1) then `room_goto_next` — the princess leaves an unwinnable fight. Its taunt slot (scrScript(1330) = "ATTACK") is dead/mislabeled text. ★★★★☆ |
+
+Attack-cycle reconstruction: `{wait, attack}` alternating normal turns → forced `charge` tell →
+`berserk` heavy hit → `exhausted` player opening → back to `attack`.
+
+### 6.2 `bstate` — the demon-court boss trio machine (67 references)
+
+`obj_baal`/`obj_cifer`/`obj_zero` `.state` — one enum shared by all three bosses (same integers,
+same branch structure; `obj_baal_Step_0` is the full reference machine, cifer subtracts the
+baal-only branches, zero subtracts the act branches — classic copy-paste inheritance). External
+writers: `obj_demoncourt`'s alarms (the conductor) and the two end cutscenes, each writing
+`.state` inside `with(obj_zero/cifer/baal)` — same machine, never their own.
+
+| Int | Member | Evidence |
+|---|---|---|
+| 0 | `bstate.idle` | `spr_idle`, frozen. ★★★★★ |
+| 1 | `bstate.leavestart` | One-frame primer into 4 (`spr_fade` + `image_speed = 3` + immediate transition); written only by `obj_demoncourt_Alarm_5` — the mass exit after judgment, all three at once. ★★★★☆ |
+| 2 | `bstate.perform` | The demon's signature gesture during its accusation beat: baal spins (`spr_spin` + alarm → 3), cifer adjusts glasses (`spr_glasses` + alarm → 0); written by demoncourt Alarm_3/Alarm_8 at each demon's beat and by both end cutscenes at counters 106/300. ★★★★☆ |
+| 3 | `bstate.posestart` | Baal-only one-frame primer into 6 (pose held for `alarm[2]` beats). ★★★★☆ |
+| 4 | `bstate.leave` | Rise-and-vanish exit: y increases toward 64 (exact mirror of 5's descent), terminal transition to 7. (`exit` rejected as a member name — GML statement keyword.) ★★★★☆ |
+| 5 | `bstate.arrive` | The entrance: `spr_fade`, y decreases toward 32 with deceleration, then → 0; written by demoncourt Alarm_1 one demon per accusation beat and by both end cutscenes at counter 16 with the `snd_logo` sting. ★★★★★ |
+| 6 | `bstate.pose` | Held pose state after the spin (`spr_pose` frozen, alarm returns to 0). Zero has no 2/3/6 branches at all — correct, zero never performs in these scenes, evidence the members are semantic rather than per-object. ★★★★☆ |
+| 7 | `bstate.hidden` | Create-event init in all three bosses AND the terminal state of the exit: `spr_fade`, frozen, offstage. ★★★★★ |
+
+### 6.3 `courtstate` — the obj_court backdrop curtain machine (7 references)
+
+`obj_court` (the throne-room backdrop) — **vestigial**: the object is never placed in any room
+and nothing external writes its state (verified zero room references; the bosses draw the court
+backdrop themselves). Its Step machine is nonetheless unambiguous: 7 frozen-closed initial,
+0 = image_speed ramping toward 3 then → 6 (opening → open), 2 = ramping down toward 0 then → 7
+(closing → closed). The writes of 0/2 exist nowhere — a dead machine whose branch semantics are
+still readable code, so promotion is honest reconstruction rather than invention.
+`courtstate.opening=0, closing=2, open=6, closed=7`.
+
+### 6.4 `fstate` — the fragile floor tile machine (52 references)
+
+This is the "separate unrated floor enum" the §3b footnote and §5 question 4 anticipated: `obj_glassfloor`/`obj_bombfloor`/
+`obj_explofloor` `o_state` plus `scr_chainreaction` (reads `ibombfloor.o_state`).
+
+| Int | Member | Evidence |
+|---|---|---|
+| 0 | `fstate.intact` | Create-event init in all three; the untouched tile. ★★★★★ |
+| 6 | `fstate.triggered` | Stepped-on state shared by glass and bomb: glass cracks (`o_hp` decrement per step-off, 0 survives), bomb TRANSFORMS into explofloor on step-off; bombfloor's shine/tick overlay draws only in state 6; chainreaction treats state-6 bombfloors as live (`ichar = "1"`). ★★★★★ |
+| 7 | `fstate.reset` | Glass-only, dead write: a one-frame branch unconditionally restoring 0 — a reset-to-intact hook never invoked anywhere. Behaviorally unambiguous despite being dead. ★★★☆☆ |
+| 8 | `fstate.shatter` | Glass-specific consumed state: `mp_grid_add_cell` + spawn pit + `obj_shatter` + destroy; Destroy event gates tile-unlock recording on `!= 8`. ★★★★★ |
+| 14 | `fstate.exploding` | The chain-detonation in progress: explofloor enters it immediately when stepped on (`scr_chainreaction` + 14 in Create's collision check), both bomb/explo Step propagate it into all 4 neighbors (explofloors unconditionally, bombfloors only if state == 6) with tinkering-gated timing, spawn pit + vanish effect + destroy. Destroy events gate unlock recording on `!= 14`. ★★★★★ |
+
+### 6.5 `e5state` — obj_enemy_5's private machine (10 references)
+
+`obj_enemy_5` (the spr_cd creature) was estate-excluded by canon because its machine shares only
+the idle/dying integers with the enemy-parent machine — and that mirroring is deliberate design
+lineage, not coincidence:
+
+| Int | Member | Evidence |
+|---|---|---|
+| 0 | `e5state.idle` | Same integer AND same meaning as `estate.idle` — `spr_r` idle anim. ★★★★★ |
+| 8 | `e5state.contest` | Vestigial dead branch: compares `e_size` vs `other.e_size`, loser → 11 — but `other` is meaningless in a plain Step event and nothing writes 8 anywhere. A leftover collision-event devour/contest behavior. ★★★☆☆ (dead/vestigial, documented) |
+| 10 | `e5state.hit` | Hurt flash (`spr_hurt_r`, 24 frames) → back to 0, or → 11 if `e_hp == 0`; written by obj_player_testtest's attack broadcast. Integer differs from estate/nstate hit — documented. ★★★★☆ |
+| 11 | `e5state.dying` | Exact integer AND semantic match with `estate.dying`: spawn explosion + destroy — strongest lineage evidence these enums were one design family. ★★★★★ |
+
+### 6.6 `tstate` — obj_player_testtest, the prototype player machine (36 references)
+
+`obj_player_testtest` is never placed in any room — a prototype/test-harness player object whose
+`state` machine is the clearest window into the game's development history this corpus offers:
+
+| Int | Member | Evidence |
+|---|---|---|
+| 0 | `tstate.free` | Input poll + movement dispatch, exact structural match with `pstate.free`. ★★★★★ |
+| 1 | `tstate.attack` | Z-press attack state; the prototype's is swordless (shipping `pstate.sword`=1). ★★★★☆ |
+| 2 | `tstate.move_right` | `press_r_only` → `p_direction = 0` + state 2 — discrete grid move. ★★★★★ |
+| 3 | `tstate.move_left` | `press_l_only` → `p_direction = 1` + state 3. ★★★★★ |
+| 4 | `tstate.move_up` | `press_u_only` → `p_direction = 2` + state 4. ★★★★★ |
+| 5 | `tstate.move_down` | `press_d_only` → `p_direction = 3` + state 5. ★★★★★ |
+| 6 | `tstate.hit` | Hit flash then `room_restart` — same integer as `pstate.hit`. ★★★★★ |
+| 7 | `tstate.blocked` | Wall-collision stun pause — same integer as `pstate.pushstun` (both collision-reaction states, behavior not identical: lineage, not equivalence). ★★★★☆ |
+| 8 | `tstate.falling` | Falling into pit → `room_restart` — same integer as `pstate.falling`. ★★★★★ |
+| 9 | `tstate.spawn` | Initial state with Alarm_0 → 0 after 48 frames — the spawn-in freeze, same integer as `pstate.spawn`/`enter`. ★★★★★ |
+
+**This answers §5 question 1.** Values 2,3,4,5 — the holes in shipping pstate — ARE the four
+directional move states. The prototype moved in discrete directional steps (2/3/4/5 per
+direction); shipping movement became free/continuous inside `pstate.free`/`moveattempt`, the
+discrete states were deleted, and the holes remained. The exact integer matches for 0/1/6/8/9
+(and near-match 7) prove the lineage rather than the coincidence: five independent integer
+matches across two machines do not happen by accident in a 0–9 enum.
+
+`tstate` is a separate enum rather than a pstate extension deliberately: testtest never ships,
+and adding `move_right`/… to pstate would misrepresent the shipping enum whose 2–5 are holes.
+
+### 6.7 The permanent residue — documented non-promotions (9 references)
+
+Conservative cases stay unknown. That is a valid permanent state, and forcing names onto them
+would be fabrication:
+
+1. **`unknownvalue.unknown_5` ×7 + `unknownvalue.unknown_10` ×1** — `obj_player_testtest_Step_0`'s
+   `with (all) { e_state = ... }` broadcasts. The test harness shouts a state value at EVERY
+   instance indiscriminately (with(all) creates `e_state` even on objects that never had one).
+   The value has no coherent cross-machine meaning — it is machineless test poking, not evidence
+   of any enum. (unknown_10 coincidentally equals `e5state.hit` — but the target set is literally
+   `all`, not enemy_5, so the write is not e5state evidence.) These lines are excluded line-level
+   from the testtest promotion; the file's own `state` machine promotes fully to `tstate`.
+2. **`unknownvalue.unknown_9` ×1** — `obj_menu_Create_0:33`'s MEMORIES row payload
+   `[scrScript(82), menutype.special, unknownvalue.unknown_9, 417]`. §2/§5.3 suspected a
+   page-constant leak; the beautification pass disproved even that: the special-type execute
+   branch (`obj_menu_Step_0:296–304`) and draw branch (`obj_menu_Draw_0:430`) BOTH ignore the
+   payload entirely — the memories album opens unconditionally. The 9 is **dead data** in a
+   declarative row, and dead data cannot be named. It stays unknown forever, documented here.
+
+After migration `unknownvalue` therefore holds exactly three members: `unknown_5 = 5`,
+`unknown_9 = 9`, `unknown_10 = 10`. The other ten synthesized members (0,1,2,3,4,6,7,8,11,14)
+migrated fully into the six semantic families and were removed from the declaration — unused
+enum members are inert compile-time constants, and removing them keeps the catch-all honest
+(any future unknownvalue member is once again a genuinely unplaced value).
+
+### 6.8 Compile-legality notes
+
+Member names duplicate across enums by design (`idle` in nstate/ostate/estate/bstate/e5state,
+`hit` in pstate/nstate/e5state/tstate, `dying` in pstate/estate/e5state, ...): GMS2 enum members
+are scoped to their enum (`estate.idle` ≠ `ostate.idle` as constants), and the canon decls
+already shipped `dying` in both pstate=15 and estate=11 through a booting artifact. Every
+emitted reference uses the qualified form `family.member`; bare-member collisions with corpus
+variables (`charge`, `pose`, `hidden`, ...) are compile-neutral because members are never
+referenced bare anywhere in the corpus (verified: the already-booting artifact's decls carry
+`shaking`/`special`/`sleep`, which ARE bare-assigned as variables in the live corpus, with zero
+interference). `exit` was rejected as a member name because it is a GML statement keyword —
+`leave`/`leavestart` substituted, matching the pstate `attackstart`/`attackrecover` compounding
+style. The data.win differential gate and the Igor compile + boot verify are the end-to-end
+proof; enums compile to bare integers, so the rename is semantics-neutral by construction.

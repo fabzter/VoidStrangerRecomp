@@ -11,13 +11,18 @@ corpus itself:
   (b) exactly ONE file corpus-wide contains `enum pstate` — the canonical
       declarations file tree/gml/gml_GlobalScript_enum_decls.gml — and it is
       also the only file containing `enum estate`, `enum ostate`,
-      `enum nstate`, `enum menutype`, `enum menu_page`, `enum unknownvalue`.
+      `enum nstate`, `enum menutype`, `enum menu_page`, `enum unknownvalue`,
+      plus the six task-9 semantic families `battlestate`, `bstate`,
+      `courtstate`, `fstate`, `e5state`, `tstate`.
       (GMS2 enums are global: inline duplicates are compile-fatal.)
   (c) every `unknownvalue.unknown_N` referenced anywhere in the corpus has a
       matching member declaration `unknown_N = N` (the integer-identity
-      contract) inside the canonical decls file.
-  (d) the canonical decls file declares exactly the seven enums (six families
-      + unknownvalue), each exactly once.
+      contract) inside the canonical decls file, AND every qualified
+      `<family>.<member>` reference for any family resolves to a member
+      actually declared in that family's canonical declaration.
+  (d) the canonical decls file declares exactly the thirteen enums (the six
+      original families + unknownvalue + the six task-9 semantic families),
+      each exactly once.
   (e) byte-identity of untouched files: every .gml file NOT recorded in the
       enum_canon provenance either byte-matches its decompiled extraction or
       reverse-enriches byte-exact through the enrichment reverse map — the
@@ -40,6 +45,18 @@ corpus itself:
       indiscriminately — feeding the decls file to it is operator error,
       not residual strippable content.
 
+  (i) unknownvalue residue confinement: every surviving unknownvalue
+      reference is confined to the documented residue set — values {5, 9, 10}
+      only, and only in obj_player_testtest_Step_0's `with(all)` e_state
+      broadcast lines or obj_menu_Create_0's dead special-row payload
+      (enum-analysis.md §6). Everything else promoted to semantic families.
+  (j) decls drift guard: the live canonical decls file byte-matches the
+      enums.py tables render (write_canonical_decls with the beautified
+      unknownvalue membership) — hand-edits to the decls file fail loudly.
+      Provenance layering (task 9): enum_beautify records its own section in
+      _enrichment.json; its post-hashes anchor the live bytes for files it
+      rewrote, with enum_canon's anchors governing the rest.
+
 Counts are never hardcoded: expectations derive from the corpus itself and
 the provenance record (Ledger Ruling 1).
 
@@ -59,7 +76,16 @@ GML = os.path.join(TREE, "gml")
 DECOMPILED = os.path.join(REPO, "decompiled")
 ENTRIES = os.path.join(DECOMPILED, "code", "CodeEntries")
 DECLS_NAME = "gml_GlobalScript_enum_decls.gml"
-FAMILIES = ["pstate", "estate", "ostate", "nstate", "menutype", "menu_page", "unknownvalue"]
+FAMILIES = ["pstate", "estate", "ostate", "nstate", "menutype", "menu_page", "unknownvalue",
+           "battlestate", "bstate", "courtstate", "fstate", "e5state", "tstate"]
+# task-9 beautification: the unknownvalue family is slimmed to the permanent
+# residue {5, 9, 10} (enum-analysis.md §6); everything else is promoted into
+# the six semantic families below.
+RESIDUE_VALUES = {5, 9, 10}
+RESIDUE_FILES = {
+    "gml_Object_obj_player_testtest_Step_0.gml",
+    "gml_Object_obj_menu_Create_0.gml",
+}
 
 sys.path.insert(0, os.path.join(REPO, "tools", "yypgen"))
 sys.path.insert(0, os.path.join(REPO, "tools", "treebuilder"))
@@ -110,7 +136,9 @@ def main():
 
     unknownenum_files = []
     family_decl_locations = {fam: [] for fam in FAMILIES}
-    unknownvalue_refs = {}  # int -> count of references corpus-wide
+    unknownvalue_refs = {}          # int -> count of references corpus-wide
+    unknownvalue_positions = {}     # (file, value) -> count (residue confinement evidence)
+    qualified_refs = {}             # "family.member" -> count corpus-wide
     corpus = {}             # name -> bytes (reused by later checks)
     for name in all_gml:
         data = read_bytes(os.path.join(GML, name))
@@ -124,6 +152,13 @@ def main():
         for m in re.finditer(r"\bunknownvalue\.unknown_(\d+)\b", text):
             v = int(m.group(1))
             unknownvalue_refs[v] = unknownvalue_refs.get(v, 0) + 1
+            key = (name, v)
+            unknownvalue_positions[key] = unknownvalue_positions.get(key, 0) + 1
+        for m in re.finditer(
+                r"\b(pstate|estate|ostate|nstate|menutype|menu_page|battlestate|bstate|"
+                r"courtstate|fstate|e5state|tstate)\.(\w+)\b", text):
+            ref = m.group(1) + "." + m.group(2)
+            qualified_refs[ref] = qualified_refs.get(ref, 0) + 1
 
     # (a) zero UnknownEnum corpus-wide
     if unknownenum_files:
@@ -147,9 +182,13 @@ def main():
                 f"(first: {locs[0]}) — must be exactly one ({DECLS_NAME}); "
                 "inline duplicates are compile-fatal in GMS2")
 
-    # (c) every referenced unknownvalue.unknown_N declared with integer identity
+    # (c) every referenced unknownvalue.unknown_N declared with integer identity,
+    #     plus generalized: every qualified family.member reference resolves to a
+    #     declared member of that family's canonical declaration.
     missing_decls = []
+    undeclared_refs = []
     decls_text = ""
+    declared_members = {}   # family -> {member: int}
     if os.path.isfile(decls_path):
         decls_text = read_bytes(decls_path).decode("utf-8")
         uv_match = re.search(r"enum\s+unknownvalue\s*\{(.*?)\}", decls_text, re.DOTALL)
@@ -163,6 +202,23 @@ def main():
             elif declared[v] != v:
                 missing_decls.append(f"unknown_{v} declared as {declared[v]} — integer identity broken "
                                      f"(must be {v})")
+        # generalized member declarations per family (single-line brace body;
+        # member list entries are 'name = N' with commas)
+        for fam in FAMILIES:
+            fm = re.search(r"enum\s+" + fam + r"\s*\n?\{(.*?)\}", decls_text, re.DOTALL)
+            members = {}
+            if fm:
+                cur = -1
+                for item in fm.group(1).split(","):
+                    item = item.strip()
+                    if not item:
+                        continue
+                    mm = re.match(r"(\w+)\s*(?:=\s*(-?\d+))?\s*$", item)
+                    if not mm:
+                        continue
+                    cur = int(mm.group(2)) if mm.group(2) is not None else cur + 1
+                    members[mm.group(1)] = cur
+            declared_members[fam] = members
     if missing_decls:
         bad(f"(c) unknownvalue declaration gaps: {'; '.join(missing_decls[:5])}")
     elif unknownvalue_refs:
@@ -170,6 +226,16 @@ def main():
            f"have integer-identical declarations")
     else:
         ok("(c) no unknownvalue references in corpus (nothing to declare)")
+    for ref, count in sorted(qualified_refs.items()):
+        fam, member = ref.split(".", 1)
+        if member not in declared_members.get(fam, {}):
+            undeclared_refs.append(f"{ref} referenced {count}x but not declared in enum {fam}")
+    if undeclared_refs:
+        bad(f"(c) {len(undeclared_refs)} qualified references have no declared member: "
+            f"{'; '.join(undeclared_refs[:5])}")
+    elif qualified_refs:
+        ok(f"(c) all {len(qualified_refs)} distinct qualified family.member references "
+           "resolve to declared members")
 
     # (d) decls file declares exactly the seven enums, each once
     if decls_text:
@@ -191,17 +257,20 @@ def main():
     enrich_map_path = os.path.join(GML, "_enrichment.json")
     enrich_files = {}
     canon_prov = None
+    beautify_prov = None
     if os.path.isfile(enrich_map_path):
         try:
             emap = json.load(open(enrich_map_path))
             enrich_files = emap.get("files", {})
             canon_prov = emap.get("enum_canon")
+            beautify_prov = emap.get("enum_beautify")
         except Exception as ex:
             bad(f"(g) _enrichment.json unreadable: {ex}")
     else:
         bad("(g) tree/gml/_enrichment.json missing — no provenance record at all")
 
     canon_files = {}
+    beautify_files = {}
     if canon_prov is None:
         bad("(g) _enrichment.json has no 'enum_canon' section — apply_enum_canon.py "
             "has not run (or did not record provenance)")
@@ -219,6 +288,32 @@ def main():
             bad(f"(g) provenance counts.files_transformed={counts['files_transformed']} "
                 f"but {len(canon_files)} per-file entries recorded")
 
+    # task-9 layering: enum_beautify must exist (the promotions are part of the
+    # canonical state), its files must be a SUBSET of enum_canon's (unknownvalue
+    # tokens only exist where the canon pass synthesized them), and its
+    # post-hashes anchor the live bytes for its files.
+    if beautify_prov is None:
+        bad("(g) _enrichment.json has no 'enum_beautify' section — apply_enum_beautify.py "
+            "has not run (task 9 incomplete)")
+    else:
+        for key in ("engine", "applied_at", "files"):
+            if key not in beautify_prov:
+                bad(f"(g) enum_beautify provenance missing key '{key}'")
+        beautify_files = beautify_prov.get("files", {})
+        outside = sorted(set(beautify_files) - set(canon_files))
+        if outside:
+            bad(f"(g) {len(outside)} beautify-touched files are NOT in enum_canon provenance "
+                f"(first: {outside[0]}) — layering invariant broken: unknownvalue tokens only "
+                "exist where the canon pass synthesized them")
+        elif beautify_files:
+            ok(f"(g) enum_beautify provenance present: {len(beautify_files)} files, all layered "
+               "on top of enum_canon")
+        bcounts = beautify_prov.get("counts", {})
+        if bcounts.get("files_transformed") is not None and \
+                bcounts["files_transformed"] != len(beautify_files):
+            bad(f"(g) beautify counts.files_transformed={bcounts['files_transformed']} "
+                f"but {len(beautify_files)} per-file entries recorded")
+
     # (e) byte-identity of untouched files + (f) inode topology + (g) hash anchors
     untouched_divergent = []
     hash_mismatches = []
@@ -234,10 +329,15 @@ def main():
         tree_path = os.path.join(GML, name)
         extraction = read_bytes(src_path) if os.path.isfile(src_path) else None
 
-        if name in canon_files:
-            # canon-touched: verify the post-hash anchor and inode topology
-            entry = canon_files[name]
-            post = entry.get("sha256_post")
+        if name in canon_files or name in beautify_files:
+            # canon/beautify-touched: verify the post-hash anchor and inode topology.
+            # Layering rule: a file the beautify pass rewrote is anchored by the
+            # BEAUTIFY post-hash (the canon post-hash documents the intermediate
+            # pre-beautify state by design); otherwise the canon anchor governs.
+            if name in beautify_files:
+                post = beautify_files[name].get("sha256_post")
+            else:
+                post = canon_files[name].get("sha256_post")
             if post and post != sha256(tree_bytes):
                 hash_mismatches.append(name)
             if extraction is not None and os.path.isfile(tree_path):
@@ -263,8 +363,8 @@ def main():
             untouched_divergent.append(name)
 
     if untouched_divergent:
-        bad(f"(e) {len(untouched_divergent)} files OUTSIDE the canon provenance diverge from "
-            f"extraction provenance (first: {untouched_divergent[0]}) — the canon pass touched "
+        bad(f"(e) {len(untouched_divergent)} files OUTSIDE the canon/beautify provenance diverge "
+            f"from extraction provenance (first: {untouched_divergent[0]}) — a pass touched "
             "bytes it did not record")
     else:
         ok(f"(e) all canon-untouched files provenance-clean: {n_byte_identical} byte-identical, "
@@ -298,6 +398,61 @@ def main():
                 f"would transform again (first: {nonfixed[0]}) — residual strippable content")
         else:
             ok(f"(h) fixed-point verified: canonicalize_enums is a no-op on all {checked} files")
+
+    # (i) unknownvalue residue confinement (enum-analysis.md §6): every surviving
+    #     unknownvalue reference is one of the permanent residue values {5, 9, 10}
+    #     and lives in a documented residue context — testtest's with(all) e_state
+    #     broadcast lines or the menu's dead special-row payload.
+    residue_violations = []
+    for (name, v), count in sorted(unknownvalue_positions.items()):
+        if v not in RESIDUE_VALUES:
+            residue_violations.append(
+                f"{name}: unknown_{v} referenced {count}x — not in residue values {sorted(RESIDUE_VALUES)}")
+        elif name not in RESIDUE_FILES:
+            residue_violations.append(
+                f"{name}: unknown_{v} referenced {count}x — not a residue file")
+    # line-context precision inside the residue files: in testtest every residue
+    # reference must sit on an e_state line (the with(all) broadcast); in the menu
+    # file it must sit on the ds_menu_main row line.
+    for name in RESIDUE_FILES:
+        if name not in corpus:
+            continue
+        text = corpus[name].decode("utf-8", errors="replace")
+        for lineno, line in enumerate(text.splitlines(), 1):
+            if "unknownvalue" not in line:
+                continue
+            if name.startswith("gml_Object_obj_player_testtest"):
+                if "e_state" not in line:
+                    residue_violations.append(
+                        f"{name}:{lineno}: unknownvalue reference outside the e_state broadcast lines")
+            elif "ds_menu_main" not in line:
+                residue_violations.append(
+                    f"{name}:{lineno}: unknownvalue reference outside the ds_menu_main row")
+    if residue_violations:
+        bad(f"(i) unknownvalue residue confinement violated: {'; '.join(residue_violations[:5])}")
+    else:
+        ok(f"(i) unknownvalue confined to the documented residue "
+           f"(values {sorted(unknownvalue_refs)} in {sorted(set(n for n, _ in unknownvalue_positions))})")
+
+    # (j) decls drift guard: the live decls file byte-matches the enums.py tables
+    #     render with the residue unknownvalue membership — hand-edits fail loudly.
+    if decls_text:
+        canon_mod.reset_synthesized()
+        try:
+            rendered = canon_mod.write_beautified_decls()
+        except AttributeError:
+            rendered = None
+            bad("(j) enums.py has no write_beautified_decls() — task-9 implementation missing")
+        if rendered is not None:
+            if decls_text == rendered:
+                ok(f"(j) canonical decls file byte-matches the enums.py render "
+                   f"({len(rendered)} bytes)")
+            else:
+                # pinpoint the first divergence for the failure message
+                k = next((i for i, (a, b) in enumerate(zip(decls_text, rendered)) if a != b),
+                         min(len(decls_text), len(rendered)))
+                bad(f"(j) canonical decls file diverges from the enums.py render at byte {k} "
+                    f"(live {len(decls_text)}B vs render {len(rendered)}B) — hand-edit or stale tables")
 
     verdict = "PASS" if not failures else "FAIL"
     result = {

@@ -128,6 +128,11 @@ def main():
             _emap = json.load(open(enrich_map_path))
             enrich_files = _emap.get("files", {})
             canon_files = (_emap.get("enum_canon") or {}).get("files", {})
+            # task-9 layering: the enum_beautify pass rewrote a subset of the
+            # canon files promoting unknownvalue references to semantic
+            # families — its sha256_post anchors govern those files; the canon
+            # anchor documents the intermediate pre-beautify state by design.
+            beautify_files = (_emap.get("enum_beautify") or {}).get("files", {})
             sys.path.insert(0, os.path.join(REPO, "tools", "treebuilder"))
             import enrich as _enrich_mod
             reverse_fn = _enrich_mod.reverse_enrich_bytes
@@ -145,17 +150,24 @@ def main():
             gml_missing.append(entry)
             continue
         tree_bytes = read_bytes(dst)
-        if entry in canon_files:
+        if entry in canon_files or entry in beautify_files:
             # enum-canonicalized file: extraction-anchored reverse verification
             # is impossible by construction (see the addendum above). Verify the
             # sha256_post provenance anchor instead — the tree bytes must be
-            # exactly what the deterministic transform wrote.
+            # exactly what the deterministic transform wrote. Layering rule:
+            # a file the beautify pass rewrote is anchored by the BEAUTIFY
+            # post-hash; otherwise the canon anchor governs.
             import hashlib as _hl
-            post = canon_files[entry].get("sha256_post")
+            if entry in beautify_files:
+                post = beautify_files[entry].get("sha256_post")
+                anchor_layer = "enum_beautify"
+            else:
+                post = canon_files[entry].get("sha256_post")
+                anchor_layer = "enum_canon"
             if post and post == _hl.sha256(tree_bytes).hexdigest():
                 gml_canon_verified += 1
             else:
-                gml_canon_bad.append(entry + " (drifted from enum_canon sha256_post anchor)")
+                gml_canon_bad.append(entry + " (drifted from %s sha256_post anchor)" % anchor_layer)
             continue
         if read_bytes(src) == tree_bytes:
             if entry in enrich_files:
