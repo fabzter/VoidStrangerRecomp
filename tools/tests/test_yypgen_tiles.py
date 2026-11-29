@@ -383,9 +383,16 @@ def main():
             spr_yy = os.path.join(YYP, "sprites", spr_name, spr_name + ".yy")
             if not os.path.isfile(spr_yy):
                 d_problems.append((name, "backing sprite %s missing" % spr_name))
+        # F1 texture groups: the tileset's group is its DONOR TGIN group,
+        # never Default — post-F1 generate assigns it. The exact per-tileset
+        # mapping census is pinned in test_yypgen_texgroups.py section D;
+        # here the shape contract is "assigned to one of the 11 authored
+        # groups" (Default residue would mean the F1 sweep missed it).
         tg = (yy.get("textureGroupId") or {}).get("name")
-        if tg != "Default":
-            d_problems.append((name, "textureGroupId %s != Default" % tg))
+        authored = {"Cutscenes", "Dreams", "Effects", "Enemies", "LDreams",
+                    "Menus", "NPCs", "Obstacles", "Player", "Test", "Trailers"}
+        if tg not in authored:
+            d_problems.append((name, "textureGroupId %s not an authored group" % tg))
         if name == "tile_candle":
             candle_anim = yy.get("tileAnimationFrames")
         else:
@@ -393,7 +400,7 @@ def main():
                 d_problems.append((name, "static tileset carries animation frames"))
     check(not d_problems,
           "D1: 13 tileset .yy modern-shape, counts/borders/dims exact, sprites "
-          "present, Default group (%d problems%s)" %
+          "present, authored texture group (%d problems%s)" %
           (len(d_problems), "" if not d_problems else "; first: %s" % (d_problems[0],)))
 
     # F: candle animation

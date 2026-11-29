@@ -415,6 +415,12 @@ def build(outdir=None, scaffold_dir=None, tree_dir=None):
     import tiles
     tiles.inject(outdir, report, tree_dir=tree_dir)
 
+    # F1: texture groups last — the sweep covers every resource the earlier
+    # injectors create (scaffold sprites, synthesized backing sprites +
+    # tilesets, fonts), so it must run after all of them.
+    import texgroups
+    texgroups.inject(outdir, report, tree_dir=tree_dir)
+
     import options_mac
     options_mac.write_mac_options(outdir)
 
