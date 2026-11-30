@@ -107,9 +107,18 @@ VOLATILE_MASKS = {
 #                      bit-identical (proven out/verify/20261128-014748)
 #   Rcrds [1]          speedrun-timer frame integrator (same delta_time wall-clock
 #                      class; 10 vs 11 across frame-identical control runs)
+#   Rcrds [10],[11],[12]  wall-clock playtime seconds/minutes/hours integrators —
+#                      obj_inventory_Step_0.gml lines 1-16: rcds_ms accumulates
+#                      delta_time*0.0001 per frame and rolls into [10] every 100ms
+#                      of REAL time, cascading into minutes [11] and hours [12].
+#                      Same wall-clock class as (2,0)/(2,1) above: proven divergent
+#                      18-vs-19 across frame-dump-identical parallel runs in the
+#                      2026-11-30 ide_diff verification (out/ide-diff/20261130-120358),
+#                      where the suite's real-world duration straddles a one-second
+#                      rollover boundary.
 STRUCTURAL_VOLATILE = {
     "Player Info": {"kind": "grid", "cells": [(2, 0), (2, 1), (9, 2), (9, 3)]},
-    "Rcrds": {"kind": "list", "cells": [1]},
+    "Rcrds": {"kind": "list", "cells": [1, 10, 11, 12]},
 }
 
 
