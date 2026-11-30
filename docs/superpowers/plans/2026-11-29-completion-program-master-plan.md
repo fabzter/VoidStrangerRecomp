@@ -98,6 +98,27 @@ Gated on hardware/VM access. Phase 4 makes this: install GM IDE + runtime on hos
 clone repo, copy original/, run build_app with platform flag, run bootcheck +
 playback gates. Write the runbook in P4; execute when hardware exists.
 
+## Amendments
+
+**2026-11-30 — P4 COMPLETE** (all workstreams, regression gates green: boot +
+differential + ide_diff on the refactored pipeline; first build carrying the
+donor-extracted real game icon). P5 is now purely host-access-gated; the seven
+probe-required unknowns are enumerated in docs/yypgen.md.
+
+**2026-11-30 — P1 scope amendments from T0 probes** (out/phase1-probes-report.md):
+- PGUP floor-skip chains at 1 FRAME PER ROOM (raw injection, no edge filter) —
+  the entire 661-room order is reachable for ~N+10 frames. All cascade-cost
+  assumptions in the phase-1 inventory are obsolete; windows are authored as
+  cheap independent cascades.
+- W1 mimic-dialogue INFEASIBLE fresh-boot (Create gates on postgame state) —
+  replaced by nun-dialogue rm_0027 (probe-verified end-to-end).
+- W8 demon-court INFEASIBLE single-run: the continue path sets global.voider
+  which poisons all accusations; requires multi-boot save-state chaining —
+  deferred to phase 1.5 harness-assisted design (not in the completion-critical
+  path).
+- W7 dream-battle probe-verified FEASIBLE AND CHEAP: rm_dreamIII_003 self-boots
+  on skip, full battle loop verified (menu-Z attack, pl_hp damage).
+
 ## Risk register (priority order)
 
 1. Late-game content requires scripted puzzle-solving inputs that are
