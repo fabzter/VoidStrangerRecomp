@@ -152,9 +152,20 @@ def parse_log(log_path):
     errors = []
     warnings_count = 0
     initial_room = None
+    garble_repairs = 0
     frame_start_re = re.compile(r"^Frame (\d+) \(Start\)")
     room_re = re.compile(r"Room changed: (\S+) \(room -?\d+\) -> (\S+) \(room (-?\d+)\)")
     loaded_re = re.compile(r"Runner: Room loaded: (\S+) \(room (-?\d+)\)")
+    # Parallel-run stdout interleaving randomly chews the "Room changed:" prefix
+    # plus leading characters of some transition lines (observed 2026-11-30:
+    # '_0074 (room 75) -> rm_0075 (room 76)'). The room-id parenthetical and the
+    # full target survive in every observed garble, so the transition is
+    # reconstructible: from_room is the causal predecessor (previous target),
+    # to_room is intact in the line. Dropping these lines instead makes the
+    # room sequence nondeterministic per-run — a logging artifact, never a
+    # game-behavior signal.
+    garbled_room_re = re.compile(
+        r"^\S* \(room (-?\d+)\) -> (\S+) \(room (-?\d+)\)")
 
     for line in lines:
         m = frame_start_re.match(line)
@@ -165,6 +176,13 @@ def parse_log(log_path):
         if m:
             transitions.append((current_frame, m.group(1), m.group(2)))
             continue
+        if not line.startswith("Room changed"):
+            gm = garbled_room_re.match(line.strip())
+            if gm and transitions:
+                # causal chain: the garbled source is the previous target
+                transitions.append((current_frame, transitions[-1][2], gm.group(2)))
+                garble_repairs += 1
+                continue
         if initial_room is None:
             m = loaded_re.search(line)
             if m:
@@ -202,6 +220,7 @@ def parse_log(log_path):
     return {
         "initial_room": initial_room[1] if initial_room else None,
         "transitions": [(f, a, b) for f, a, b in transitions],
+        "garble_repairs": garble_repairs,
         "segments": segments,
         "errors": errors,
         "warnings_count": warnings_count,
@@ -219,13 +238,33 @@ def parse_log(log_path):
 # reads are inherently non-reproducible).
 WALL_CLOCK_VARS = {"rcds_ms", "str_msecs", "str_secs", "str_mins", "str_hours"}
 
+# Wall-clock accumulator cells, object-scoped. Every entry is GML-evidenced as
+# delta_time-accumulated (nondeterministic across identical input replays by
+# construction — the accumulation integrates real elapsed time, not frames).
+# Sweep of all tree/gml 2026-11-30: obj_voidsong/obj_finalsong/obj_fakecredits/
+# obj_anotherend mseconds += delta_time*0.0001 (+seconds/minutes rollover
+# derivatives); obj_fakecredits stallmseconds; obj_cc_check check_ms;
+# obj_og_controller/obj_stg_modecontroller time_ms. The ms-scale accumulator
+# names are delta-derived in every object that uses them, so they are also
+# key-normalized globally in normalize_dump.
+WALL_CLOCK_OBJECT_SCOPED = {
+    "obj_voidsong": {"mseconds", "seconds", "minutes"},
+    "obj_finalsong": {"mseconds", "seconds", "minutes"},
+    "obj_fakecredits": {"mseconds", "stallmseconds"},
+    "obj_anotherend": {"mseconds"},
+    "obj_cc_check": {"check_ms"},
+    "obj_og_controller": {"time_ms"},
+    "obj_stg_modecontroller": {"time_ms"},
+}
+WALL_CLOCK_KEYS_GLOBAL = {"mseconds", "stallmseconds", "check_ms"}
+
 
 def normalize_dump(dump):
     """Normalize a frame dump for comparison: function/method reference tokens
     are compiler-emission artifacts, not behavior; wall-clock speedrun-timer
     variables are non-reproducible real-time reads. Everything else is behavioral."""
     def norm(v, key=None):
-        if key in WALL_CLOCK_VARS:
+        if key in WALL_CLOCK_VARS or key in WALL_CLOCK_KEYS_GLOBAL:
             return "<wallclock>"
         if isinstance(v, str) and v.startswith("<method:"):
             return "<method>"
@@ -234,7 +273,18 @@ def normalize_dump(dump):
         if isinstance(v, list):
             return [norm(x) for x in v]
         return v
-    return norm(dump)
+
+    out = norm(dump)
+    # object-scoped wall-clock cells: seconds/minutes rollover derivatives are
+    # too generically named for key-global masking, so they are masked only on
+    # the objects where GML evidence proves delta_time derivation.
+    for inst in out.get("instances", []) if isinstance(out, dict) else []:
+        scoped = WALL_CLOCK_OBJECT_SCOPED.get(inst.get("objectName"))
+        if scoped and isinstance(inst.get("selfVariables"), dict):
+            for cell in scoped:
+                if cell in inst["selfVariables"]:
+                    inst["selfVariables"][cell] = "<wallclock>"
+    return out
 
 
 def compare_dumps(dump_a_path, dump_b_path):
