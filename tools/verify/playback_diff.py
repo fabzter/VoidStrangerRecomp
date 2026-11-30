@@ -55,59 +55,61 @@ DEFAULT_CHAIN = os.path.join(REPO, "tools/verify/demoncourt_chain.json")
 PIXEL_MAX_CHANNEL_DELTA = 8
 PIXEL_MAX_CHANGED_FRACTION = 0.0001
 
-# Wall-clock volatile cells, empirically pinned 2026-11-28 by running the SAME
-# binary with the SAME inputs four times and unioning every byte that EVER
-# differs (out/verify-probe/ctrl-v-*): three accumulator/timer cells in the
-# hex-encoded save payloads flip run-to-run even with identical behavior
-# (frame dumps of the same runs compare identical after normalization):
-#   Player Info hex [180,196): the playtime accumulator double (~95s at frame
-#     5800 — seconds-resolution wall clock)
-#   Player Info hex end-relative [-1080,-1060): a fine-resolution wall-clock
-#     timestamp double (ms-resolution: even frame-identical runs land on different
-#     quantized values)
-#   Player Info hex end-relative [-1104,-1088) (added 2026-11-28): the base
-#     wall-clock timestamp double the fine cell derives from — wrongly pinned as
-#     input-deterministic in the original experiment (sampling error; see
-#     VOLATILE_MASKS comments). End-relative because the grid grows mid-payload:
-#     save.vs (1810 hex) vs backups (1794 hex) place these 16 positions apart.
-#   Rcrds hex [182,194): ds_rcrds[1] — a wall-clock counter that was 10 vs 11
-#     across frame-identical same-binary runs
-# Everything else in the save — including push counters in the same Player Info
-# grid — is input-deterministic and compared exactly. Masking is per-key,
-# per-hex-window; a behavioral diff anywhere else still fails the gate.
+# Wall-clock volatile masking is FULLY STRUCTURAL as of 2026-11-30 (phase 1.5):
+# every volatile cell is located by coordinate inside the ds_grid_write/ds_list_write
+# wire format and zeroed in place, immune to mid-payload insertions AND to total
+# payload-length drift. The previous hex-window design (start- and end-anchored
+# offsets in VOLATILE_MASKS) was proven unsafe twice over by the extended suite
+# (out/verify/20261130-104458): the playtime double at grid cell (2,0) moved 12
+# bytes when equipment string cells inserted mid-payload, and the end-relative
+# timestamp windows landed on whatever bytes the length shift left there — masking
+# empty air in some shapes and CORRUPTING structural data (tags/lengths) in others,
+# which then broke any downstream structural parse. Hex windows remain supported
+# in mask_volatile for future genuinely-position-stable entries but the table is
+# intentionally empty.
+# Empirical basis for volatility: same-binary same-input control runs flip exactly
+# these cells run-to-run while frame dumps compare identical (out/verify-probe/ctrl-v-*).
 VOLATILE_MASKS = {
-    # Wall-clock volatile cells, pinned empirically (see docs/verification-loop.md).
-    # Each window is (lo, hi, anchor): anchor "start" = absolute hex position in the
-    # payload, anchor "end" = hex position measured back from the END of the payload.
-    # The grid grows mid-payload as progress flags append cells, so anything after
-    # the insertion point is only stable end-relative — in particular save.vs and
-    # the backup rotation carry different-length payloads (1810 vs 1794 hex) and
-    # absolute masks silently miss there.
-    #   Player Info [180,196)start  playtime accumulator double
-    #   Player Info [200,208)start  persisted whole-seconds playtime scalar — co-varies
-    #                               exactly with obj_inventory str_secs (4/5 divergence
-    #                               under CPU contention; consistent across all five
-    #                               identical-input control pairs incl. playtimes
-    #                               differing by 14s)
-    #   Player Info [-1104,-1088)end wall-clock TIMESTAMP double (days since 1899-12-30 —
-    #                               decode proven: identical-input runs write values
-    #                               quantized to exactly 1/86400 = one second). The T7
-    #                               pinning called the neighboring timer "input-
-    #                               deterministic" on 4 control runs that all landed in
-    #                               the same wall-clock second — sampling error,
-    #                               disproven 2026-11-28 (out/verify/20261128-014748):
-    #                               parallel orig/rebuilt runs straddling a second
-    #                               boundary write timestamps differing by exactly
-    #                               1/86400 while frame dumps compare bit-identical.
-    #                               Full double masked.
-    #   Player Info [-1080,-1060)end the derived fine-resolution timestamp double
-    #                               (ts2 = ts1 + ~8e-5 days; same wall-clock class)
-    #                               including its leading zero bytes.
-    #   Rcrds      [182,194)start   ds_rcrds[1] wall-clock counter (10 vs 11 across
-    #                               frame-identical control runs)
-    "Player Info": [(180, 196, "start"), (200, 208, "start"),
-                    (-1104, -1088, "end"), (-1080, -1060, "end")],
-    "Rcrds": [(182, 194, "start")],
+    # INTENTIONALLY EMPTY since 2026-11-30 (phase 1.5). Hex-position masking —
+    # whether start- or end-anchored — was proven unsafe by construction: the
+    # grid grows mid-payload as equipment/string cells insert (shifting every
+    # byte after the insertion), and the backup rotation carries different-length
+    # payloads (so even end-relative windows land on different bytes per file).
+    # Worse, a misaligned end-relative window CORRUPTS structural data (tags/
+    # length fields), breaking downstream structural parsing — the exact failure
+    # in out/verify/20261130-104458: the playtime double at grid cell (2,0) sat
+    # 12 bytes away from the pinned [180,196) window, which masked empty air.
+    # All volatile cells are now masked structurally by wire-format coordinate —
+    # see STRUCTURAL_VOLATILE below. The hex-window machinery in mask_volatile()
+    # remains supported for any future entry that is genuinely position-stable.
+}
+
+# Structural volatile masking (2026-11-30): wall-clock volatile content pinned by
+# CELL COORDINATE inside the ds_grid_write / ds_list_write wire format, immune to
+# mid-payload insertions by construction. Keyed by INI key, then by parser kind:
+#   "grid": {"Player Info": [(x, y), ...]}  — full value bytes of the cell (type tag
+#                                           preserved, payload zeroed; length never
+#                                           changes because these cells are f64/i32)
+#   "list": {"Rcrds": [index, ...]}         — same per element
+# Entries:
+#   Player Info (2,0)  playtime fractional-seconds accumulator — obj_inventory_Step_0
+#                      adds delta_time*0.0001 per frame: pure wall-clock, exact only
+#                      if both sides run at identical real-world speed (they don't:
+#                      parallel headless runners diverge by seconds over a long suite)
+#   Player Info (2,1)  whole-seconds rollover of the same accumulator — co-varies
+#                      exactly with (2,0)
+#   Player Info (9,2)  load wall-clock timestamp double written by scr_loadgame
+#                      (date_current_datetime at load)
+#   Player Info (9,3)  save wall-clock timestamp double written by exit_game/
+#                      scr_savegame — quantized to exactly 1/86400 = one second;
+#                      parallel runs straddling a second boundary write values
+#                      differing by exactly one quantum while frame dumps compare
+#                      bit-identical (proven out/verify/20261128-014748)
+#   Rcrds [1]          speedrun-timer frame integrator (same delta_time wall-clock
+#                      class; 10 vs 11 across frame-identical control runs)
+STRUCTURAL_VOLATILE = {
+    "Player Info": {"kind": "grid", "cells": [(2, 0), (2, 1), (9, 2), (9, 3)]},
+    "Rcrds": {"kind": "list", "cells": [1]},
 }
 
 
@@ -879,6 +881,96 @@ def parse_ini(path):
     return sections
 
 
+def _ds_value_span(data, pos):
+    """Byte length of one typed ds_stream value starting at pos (pos points at
+    the u32 type tag). Mirrors dsStreamWriteValue layout in butterscotch
+    vm_builtins.c: tag 0 REAL (4+8), 1 STRING (4+4+len), 2 ARRAY (4+4+nested),
+    5 UNDEFINED (4), 7 INT32 (4+4), 10 INT64 (4+8), 13 BOOL (4+8). Returns
+    total bytes including the tag. Raises ValueError on unknown tags — fail
+    closed, never mask the wrong bytes."""
+    import struct as _st
+    if pos + 4 > len(data):
+        raise ValueError("truncated ds value tag")
+    tag = _st.unpack("<I", data[pos:pos + 4])[0]
+    if tag == 0 or tag == 10 or tag == 13:
+        return 12
+    if tag == 7:
+        return 8
+    if tag == 5:
+        return 4
+    if tag == 1:
+        ln = _st.unpack("<I", data[pos + 4:pos + 8])[0]
+        return 8 + ln
+    if tag == 2:
+        ln = _st.unpack("<I", data[pos + 4:pos + 8])[0]
+        total = 8
+        cursor = pos + 8
+        for _ in range(ln):
+            step = _ds_value_span(data, cursor)
+            total += step
+            cursor += step
+        return total
+    raise ValueError(f"unknown ds value tag {tag}")
+
+
+def structural_mask_hex(payload_hex, key):
+    """Zero the volatile PAYLOAD bytes (not type tags, not lengths) of the
+    STRUCTURAL_VOLATILE entries for INI key, located by cell coordinate in the
+    ds_grid_write/ds_list_write wire format. Returns the masked hex string, or
+    the input unchanged when the entry is absent or the payload fails to parse
+    structurally (a corrupt payload is caught by the strict comparison — the
+    mask must never paper over it)."""
+    import struct as _st
+    entry = STRUCTURAL_VOLATILE.get(key)
+    if not entry:
+        return payload_hex
+    try:
+        data = bytes.fromhex(payload_hex)
+    except ValueError:
+        return payload_hex
+    zero_ranges = []
+    try:
+        if entry["kind"] == "grid":
+            width = _st.unpack("<I", data[4:8])[0]
+            height = _st.unpack("<I", data[8:12])[0]
+            pos = 12
+            cells = {}
+            for x in range(width):
+                for y in range(height):
+                    span = _ds_value_span(data, pos)
+                    cells[(x, y)] = (pos, span)
+                    pos += span
+            for cell in entry["cells"]:
+                if cell not in cells:
+                    return payload_hex
+                cpos, cspan = cells[cell]
+                # tag u32 preserved; zero everything after it
+                zero_ranges.append((cpos + 4, cpos + cspan))
+        else:  # list
+            length = _st.unpack("<I", data[4:8])[0]
+            pos = 8
+            items = {}
+            for i in range(length):
+                span = _ds_value_span(data, pos)
+                items[i] = (pos, span)
+                pos += span
+            for idx in entry["cells"]:
+                if idx not in items:
+                    return payload_hex
+                ipos, ispan = items[idx]
+                zero_ranges.append((ipos + 4, ipos + ispan))
+    except (ValueError, KeyError, IndexError) as ex:
+        # structurally unexpected payload — leave unmasked; the exact comparison
+        # will decide (and fail if genuinely divergent). Never mask blindly.
+        print(f"  note: structural mask skipped for {key}: {ex}", file=sys.stderr)
+        return payload_hex
+    chars = list(payload_hex)
+    for lo, hi in zero_ranges:
+        for i in range(lo * 2, hi * 2):
+            chars[i] = "0"
+    return "".join(chars)
+
+
 def mask_volatile(ini_text):
     """Zero the empirically-pinned wall-clock volatile hex windows in save.vs."""
     out = []
@@ -894,6 +986,10 @@ def mask_volatile(ini_text):
                 for i in range(max(0, lo), min(hi, len(chars))):
                     chars[i] = "0"
             line = head + '"' + "".join(chars) + '"' + tail
+        if sep and key in STRUCTURAL_VOLATILE and '"' in line:
+            head, rest = line.split('"', 1)
+            payload, tail = rest.rsplit('"', 1)
+            line = head + '"' + structural_mask_hex(payload, key) + '"' + tail
         out.append(line)
     return "".join(out)
 
