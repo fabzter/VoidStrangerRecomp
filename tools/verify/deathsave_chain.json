@@ -1,0 +1,72 @@
+{
+  "_meta": {
+    "generated_by": "hand-authored 2026-11-30 (WS1 phase 1.5 final assignment); empirical basis out/phase15-probes/deathsave (probes on original/data.win)",
+    "description": "Deathwrite chain: restores death-triggered scr_savegame coverage lost when equipment coverage made terminal death impossible in the main suite (voider zone). Two boots on an ISOLATED save lineage (separate chain spec = separate chain-<stem> dir and save folders, so the demoncourt accusation math never sees these counters). Boot 0: fresh boot, PGUP cascade to rm_0019, pit-death with NO inputs after frame 310 — obj_player_dead converts to obj_gameover, whose Create calls scr_savegame() mid-run (proven: 'Game Saved!' at frame ~481, exit write at 1800; probe bt-ds-probe-orig) and scr_initiate_savebackups, so save_backup_1.vs carries the PRE-exit-write death state: [4,2]==0 vs save.vs [4,2]==1 — temporal proof that scr_savegame wrote in-run. Boot 0 exits at frame 900 with obj_gameover SUSTAINED unanswered (dump evidence). Boot 1: reload the limbo=1 save — obj_player Other_4's limbo branch re-spawns obj_gameover + obj_sera + obj_darkwall with the player at pstate.nocontrol: the 'voider-poisoned continue path' documented in out/phase1-probes-report.md PROBE-C. Boot 1 quits unanswered; exit_game increments [4,2] to 2 (obj_player exists in falling/nocontrol state).",
+    "isolation_rationale": "separate chain spec, NOT appended to demoncourt_chain.json: exit_game increments ds_player_info[4,2] on every death-state quit, and boot1's exit would leave [4,2] elevated in a shared lineage, perturbing the demon-court accusation arithmetic ([4,2]>2 exactly-at-3 assumption) and re-firing the accusation ladder on any shared boot's rm_0019 reload. Zero interaction by construction in separate lineages.",
+    "counter_math": "boot0: exit_game sees obj_player in falling/nocontrol state at frame 900 -> [4,2] 0->1 in save.vs; save_backup_1.vs predates the exit write so it carries [4,2]==0. Verified empirically probe bt-save-ds-probe-orig-sf2ylk3o. boot1: exit_game increments again -> [4,2]==2 (probe save-boot1start). [12,0]==1 in both (obj_gameover Create sets it).",
+    "key_codes": {
+      "Z": 90,
+      "ENTER": 13,
+      "RIGHT": 39,
+      "DOWN": 40,
+      "PAGEUP": 33
+    }
+  },
+  "seed": 1337,
+  "boots": [
+    {
+      "name": "boot0-deathwrite",
+      "inputs": "tools/verify/chainboot-inputs.json#boot0",
+      "exit_frame": 900,
+      "dump_frame": 899,
+      "expect": {
+        "player_info_cells": {
+          "4,2": 1,
+          "12,0": 1,
+          "12,2": 0
+        },
+        "room_cell": "rm_0019",
+        "backup_player_info_cells": {
+          "4,2": 0,
+          "12,0": 1
+        },
+        "log_events": [
+          {
+            "message": "Game Saved!",
+            "min_frame": 300,
+            "max_frame": 890,
+            "note": "death-triggered scr_savegame from obj_gameover_Create — mid-run write strictly before the exit write"
+          }
+        ],
+        "final_dump_expectations": {
+          "present_objects": ["obj_gameover", "obj_player", "obj_sera", "obj_darkness_slow"],
+          "global_vars": {
+            "limbo": 1,
+            "voider": 0
+          }
+        },
+        "final_evidence_label": "deathsave boot0: death-triggered scr_savegame coverage verified (mid-run 'Game Saved!' in window, backup carries pre-exit death state [4,2]==0, obj_gameover sustained at dump)"
+      }
+    },
+    {
+      "name": "boot1-limbo-reload",
+      "inputs": "tools/verify/deathsaveboot-inputs.json#boot1-empty",
+      "exit_frame": 400,
+      "dump_frame": 399,
+      "expect": {
+        "player_info_cells": {
+          "4,2": 2,
+          "12,0": 1
+        },
+        "room_cell": "rm_0019",
+        "final_dump_expectations": {
+          "present_objects": ["obj_gameover", "obj_sera", "obj_darkwall", "obj_player"],
+          "global_vars": {
+            "limbo": 1
+          }
+        },
+        "final_evidence_label": "deathsave boot1: limbo-poisoned continue path verified (obj_gameover + obj_sera + obj_darkwall respawn on reload, continue gate re-presented)"
+      }
+    }
+  ]
+}

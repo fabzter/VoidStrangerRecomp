@@ -199,6 +199,7 @@ python3 "$REPO/tools/verify/playback_diff.py" \
     --rebuilt "$EXTRACT_DIR" \
     --suite "$SUITE" \
     --out "$OUT/playback" \
+    --chain "$REPO/tools/verify/demoncourt_chain.json,$REPO/tools/verify/deathsave_chain.json" \
     > "$OUT/playback-console.log" 2>&1
 PB_RC=$?
 set -e

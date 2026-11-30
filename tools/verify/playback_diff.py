@@ -675,6 +675,22 @@ def run_chain_boots(datawin_dir, label, chain_dir, boots, seed):
             with open(save_copy, "w") as f:
                 f.write(raw_text)
             masked_text = mask_volatile(raw_text)
+        # backup rotation snapshot — the deathwrite boot's coverage evidence lives
+        # here (scr_savebackup copies the death-written save before the exit write
+        # rewrites save.vs; phase 1.5 deathsave chain)
+        masked_backups = {}
+        for backup_name in ("save_backup_1.vs", "save_backup_2.vs"):
+            backup_src = os.path.join(save_dir, backup_name)
+            if os.path.exists(backup_src):
+                raw_backup = open(backup_src, encoding="utf-8", errors="replace").read()
+                copy_path = os.path.join(chain_dir, f"{backup_name[:-3]}-{label}-boot{index}.vs")
+                with open(copy_path, "w") as f:
+                    f.write(raw_backup)
+                masked_backups[backup_name] = {
+                    "text": raw_backup,
+                    "masked": mask_volatile(raw_backup),
+                    "copy": copy_path,
+                }
         parsed = base.parse_log(log_path)
         results.append({
             "index": index,
@@ -684,6 +700,7 @@ def run_chain_boots(datawin_dir, label, chain_dir, boots, seed):
             "rc": rc,
             "parsed": parsed,
             "masked_save": masked_text,
+            "masked_backups": masked_backups,
             "player_info": save_player_info_cells(save_dir),
         })
     return results
@@ -767,6 +784,19 @@ def compare_chain(spec, orig_results, reb_results, workdir, orig_datawin, reb_da
         else:
             report["save"] = "identical (volatile-masked)"
 
+        # --- per-boot backup rotation comparison (volatile-masked) ---
+        for backup_name in ("save_backup_1.vs", "save_backup_2.vs"):
+            bo = ro.get("masked_backups", {}).get(backup_name)
+            br = rr.get("masked_backups", {}).get(backup_name)
+            if bo is None and br is None:
+                continue  # rotation legitimately absent in very short boots
+            if bo is None or br is None:
+                failures.append(f"chain {name}: {backup_name} present on one side only — "
+                                f"scr_savebackup rotation asymmetric")
+            elif bo["masked"] != br["masked"]:
+                failures.append(f"chain {name}: {backup_name} DIVERGENCE original vs rebuilt "
+                                f"(beyond volatile cells)")
+
         # --- spec expectations per side (chain integrity, not just parity) ---
         expect = boot.get("expect", {})
         cells_expect = expect.get("player_info_cells", {})
@@ -794,41 +824,101 @@ def compare_chain(spec, orig_results, reb_results, workdir, orig_datawin, reb_da
                                         f"expected {expect['room_cell']!r} — respawn continuity broken")
             report["counters"] = dict(cells_expect)
 
+        # --- backup-rotation cell expectations (deathwrite coverage pin) ---
+        backup_expect = expect.get("backup_player_info_cells", {})
+        if backup_expect:
+            for side, res in (("orig", ro), ("rebuilt", rr)):
+                entry = res.get("masked_backups", {}).get("save_backup_1.vs")
+                if entry is None:
+                    failures.append(f"chain {name} {side}: save_backup_1.vs missing — "
+                                    f"deathwrite backup evidence unverifiable")
+                    continue
+                m = _re.search(r'Player Info="([^"]*)"', entry["text"])
+                if not m:
+                    failures.append(f"chain {name} {side}: backup Player Info unparseable")
+                    continue
+                bcells, _bsize = read_ds_grid_write(m.group(1))
+                for key, want in backup_expect.items():
+                    xs, ys = key.split(",")
+                    got = bcells.get((int(xs), int(ys)))
+                    if isinstance(got, float) and got == int(got):
+                        got = int(got)
+                    if got != want:
+                        failures.append(f"chain {name} {side}: save_backup_1 ds_player_info[{key}] "
+                                        f"= {got!r}, expected {want!r} — the backup does NOT carry "
+                                        f"the pre-exit-write death state: death-triggered scr_savegame "
+                                        f"coverage unproven")
+
+        # --- log-event expectations: message must appear inside a frame window ---
+        for levent in expect.get("log_events", []):
+            for side, res in (("orig", ro), ("rebuilt", rr)):
+                if not os.path.exists(res["log"]):
+                    failures.append(f"chain {name} {side}: log missing — log-event evidence unverifiable")
+                    continue
+                log_lines = open(res["log"], encoding="utf-8", errors="replace").read().splitlines()
+                msg = levent["message"]
+                min_frame = levent.get("min_frame", 0)
+                max_frame = levent.get("max_frame", boot["exit_frame"])
+                hit = False
+                last_frame = 0
+                for ln in log_lines:
+                    fm = _re.match(r"Frame (\d+)", ln)
+                    if fm:
+                        last_frame = int(fm.group(1))
+                    if msg in ln and min_frame <= last_frame <= max_frame:
+                        hit = True
+                        break
+                if not hit:
+                    failures.append(f"chain {name} {side}: log message {msg!r} absent in frames "
+                                    f"[{min_frame},{max_frame}] — mid-run write evidence unproven")
+                else:
+                    report.setdefault("log_events", []).append(msg)
+
         boot_reports.append(report)
 
-    # --- final-boot court evidence: object-level expectations in the dump ---
-    final_boot = boots[-1]
-    final_expect = final_boot.get("expect", {}).get("final_dump_expectations", {})
-    if final_expect:
-        for side, res in (("orig", orig_results[-1]), ("rebuilt", reb_results[-1])):
+    # --- object/global-level dump expectations: any boot may carry them ---
+    for boot, ro, rr in zip(boots, orig_results, reb_results):
+        name = boot.get("name", f"boot{boot['exit_frame']}")
+        final_expect = boot.get("expect", {}).get("final_dump_expectations", {})
+        if not final_expect:
+            continue
+        for side, res in (("orig", ro), ("rebuilt", rr)):
             if not os.path.exists(res["dump"]):
-                failures.append(f"chain final {side}: no dump — court evidence unverifiable")
+                failures.append(f"chain {name} {side}: no dump — final-state evidence unverifiable")
                 continue
             dump = json.load(open(res["dump"]))
             names = {i["objectName"] for i in dump.get("instances", [])}
             for obj in final_expect.get("absent_objects", []):
                 if obj in names:
-                    failures.append(f"chain final {side}: {obj} still present at frame "
-                                    f"{final_boot['dump_frame']} — the demon court did not fully resolve")
+                    failures.append(f"chain {name} {side}: {obj} still present at frame "
+                                    f"{boot['dump_frame']} — expected-absent object survives")
             for obj in final_expect.get("present_objects", []):
                 if obj not in names:
-                    failures.append(f"chain final {side}: {obj} missing — post-court room state wrong")
+                    failures.append(f"chain {name} {side}: {obj} missing at frame "
+                                    f"{boot['dump_frame']} — expected object absent")
             if "player_state" in final_expect:
                 players = [i for i in dump.get("instances", []) if i["objectName"] == "obj_player"]
                 if not players:
-                    failures.append(f"chain final {side}: obj_player absent — post-court state wrong")
+                    failures.append(f"chain {name} {side}: obj_player absent — expected player present")
                 elif players[0].get("selfVariables", {}).get("state") != final_expect["player_state"]:
-                    failures.append(f"chain final {side}: player state "
+                    failures.append(f"chain {name} {side}: player state "
                                     f"{players[0].get('selfVariables', {}).get('state')} != "
-                                    f"{final_expect['player_state']} — post-court control never restored")
+                                    f"{final_expect['player_state']}")
             if "global_pause" in final_expect:
                 pause = dump.get("globalVariables", {}).get("pause")
                 if pause != final_expect["global_pause"]:
-                    failures.append(f"chain final {side}: global.pause {pause} != "
-                                    f"{final_expect['global_pause']} — court never unpaused the game")
-        evidence.append("chain final boot: demon-court resolution verified per spec "
-                        "(court objects consumed, player control restored, pause cleared) "
-                        "on any side passing the checks above")
+                    failures.append(f"chain {name} {side}: global.pause {pause} != "
+                                    f"{final_expect['global_pause']}")
+            for var, want in final_expect.get("global_vars", {}).items():
+                got = dump.get("globalVariables", {}).get(var)
+                if got != want:
+                    failures.append(f"chain {name} {side}: global.{var} {got} != {want} at frame "
+                                    f"{boot['dump_frame']}")
+        evidence.append(boot.get("expect", {}).get(
+            "final_evidence_label",
+            f"chain {name}: final-state expectations verified per spec "
+            f"on any side passing the checks above"))
+
 
     return evidence, failures, harness_masks, boot_reports
 
@@ -842,7 +932,10 @@ def run_chain(chain_path, original, rebuilt, workdir, evidence, failures, harnes
         failures.append(f"CHAIN HARNESS ERROR: {error}")
         return None
     seed = int(spec.get("seed", 1337))
-    chain_dir = os.path.join(workdir, "chain")
+    # per-spec subdirectory — multiple chains in one verification run must not
+    # share save folders or artifact names (phase 1.5: demoncourt + deathsave lineages)
+    stem = os.path.splitext(os.path.basename(chain_path))[0]
+    chain_dir = os.path.join(workdir, "chain" if stem == "demoncourt_chain" else f"chain-{stem}")
     os.makedirs(chain_dir, exist_ok=True)
     print(f"  chain: {len(spec['boots'])} boots x 2 sides (sides parallel, boots sequential) ...", flush=True)
     t0 = time.time()
@@ -1475,11 +1568,26 @@ def main():
     chain_stage = None
     if args.skip_chain:
         evidence.append("multi-boot chain verification: skipped (--skip-chain)")
-    elif not os.path.exists(args.chain):
-        evidence.append(f"multi-boot chain verification: no spec at {args.chain} — stage inactive")
     else:
-        chain_stage = run_chain(args.chain, args.original, args.rebuilt,
-                                workdir, evidence, failures, harness_masks)
+        # comma-separated multi-spec: each chain runs its own isolated save lineage
+        # (phase 1.5 — demoncourt accusation math must never see deathsave's counters)
+        chain_specs = [c.strip() for c in args.chain.split(",") if c.strip()]
+        chain_specs = [c if os.path.isabs(c) else os.path.join(os.getcwd(), c) for c in chain_specs]
+        chain_stages = []
+        any_spec = False
+        for chain_path in chain_specs:
+            if not os.path.exists(chain_path):
+                evidence.append(f"multi-boot chain verification: no spec at {chain_path} — stage inactive")
+                continue
+            any_spec = True
+            stage = run_chain(chain_path, args.original, args.rebuilt,
+                              workdir, evidence, failures, harness_masks)
+            if stage is not None:
+                chain_stages.append(stage)
+        if any_spec:
+            chain_stage = chain_stages[0] if len(chain_stages) == 1 else {"multi": chain_stages}
+        else:
+            evidence.append("multi-boot chain verification: no specs found — stage inactive")
 
     verdict = compute_verdict(failures, len(harness_masks))
     results = {

@@ -52,8 +52,9 @@ options:
   --out DIR         artifact root (default: out/verify)
   --skip-smoke      skip the 661-room gmrunner smoke tour (fast iteration)
   --skip-playback   skip the butterscotch playback comparison
-  --skip-chain      skip the multi-boot demon-court chain verification
-                    (runs inside the playback comparison stage, phase 1.5)
+  --skip-chain      skip the multi-boot chain verification (demon-court
+                    accusation chain + deathwrite save chain, phase 1.5;
+                    runs inside the playback comparison stage)
   --oracle          also run the non-blocking informational official-runner
                     oracle boot (opens a game window briefly)
   -h, --help        this help
@@ -290,7 +291,7 @@ if [ "$SKIP_PLAYBACK" = 0 ]; then
     stage_log "stage 2/3: butterscotch playback comparison original-vs-rebuilt"
     T0=$(date +%s)
     set +e
-    CHAIN_ARGS=""
+    CHAIN_ARGS="--chain $REPO/tools/verify/demoncourt_chain.json,$REPO/tools/verify/deathsave_chain.json"
     if [ "$SKIP_CHAIN" = 1 ]; then
         CHAIN_ARGS="--skip-chain"
     fi
@@ -319,9 +320,9 @@ if [ "$SKIP_PLAYBACK" = 0 ]; then
     # surfaces the per-boot evidence into the gate log. A failure here is never
     # silent: playback-diff-result.json chain_stage.boots records each boot.
     if [ "$SKIP_CHAIN" = 0 ]; then
-        stage_log "  multi-boot chain stage (demon-court):"
+        stage_log "  multi-boot chain stage (demon-court + deathwrite):"
         python3 - "$OUT/playback/playback-diff-result.json" <<'CHAINEOF' 2>/dev/null | while IFS= read -r line; do stage_log "    $line"; done
-import json, sys
+import json, os, sys
 try:
     r = json.load(open(sys.argv[1]))
 except Exception:
@@ -331,9 +332,13 @@ cs = r.get("chain_stage")
 if cs is None:
     print("INACTIVE or harness error — see failures in playback-diff-result.json")
 else:
-    for b in cs.get("boots", []):
-        print(f"{b['boot']}: transitions={b.get('transitions','?')} dump={b.get('dump','?')} save={b.get('save','n/a')} counters={b.get('counters',{})}")
-    print(f"elapsed {cs.get('elapsed_seconds','?')}s")
+    stages = cs.get("multi") if isinstance(cs, dict) and "multi" in cs else [cs]
+    for stage in stages or []:
+        stem = os.path.splitext(os.path.basename(stage.get("spec", "?")))[0]
+        print(f"chain {stem}:")
+        for b in stage.get("boots", []):
+            print(f"  {b['boot']}: transitions={b.get('transitions','?')} dump={b.get('dump','?')} save={b.get('save','n/a')} counters={b.get('counters',{})}")
+        print(f"  elapsed {stage.get('elapsed_seconds','?')}s")
 CHAINEOF
     else
         stage_log "  multi-boot chain stage SKIPPED (--skip-chain)"
