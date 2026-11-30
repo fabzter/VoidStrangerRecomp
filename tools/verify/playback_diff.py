@@ -42,6 +42,17 @@ import test_compile_feasibility as base  # noqa: E402
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 DEFAULT_SUITE = os.path.join(REPO, "tools/verify/playback_suite.json")
+DEFAULT_PIXEL_FRAMES = os.path.join(REPO, "tools/verify/pixel_frames.json")
+
+# Pixel-stage tolerance (phase 2, calibrated 2026-11-30): observed self-noise is
+# EXACTLY ZERO (30/30 frames byte-identical across two back-to-back same-binary
+# full-suite runs, 8.7M pixels compared). These bounds exist purely as insurance
+# against host/driver nondeterminism never observed here — a genuine regression
+# on the 4-shade grayscale palette shifts pixel populations by >=64 intensity
+# steps, and even ONE corrupted 16x16 sprite at 3x scale is 0.79% of a frame —
+# 79x the 0.01% bound. See tools/verify/pixel_frames.json.
+PIXEL_MAX_CHANNEL_DELTA = 8
+PIXEL_MAX_CHANGED_FRACTION = 0.0001
 
 # Wall-clock volatile cells, empirically pinned 2026-11-28 by running the SAME
 # binary with the SAME inputs four times and unioning every byte that EVER
@@ -451,8 +462,14 @@ def strip_meta(suite_path, workdir):
     return runner_path, meta
 
 
-def run_playback(datawin_dir, label, workdir, inputs, exit_frame, dump_frame, seed):
-    """Run butterscotch input playback headless (absolute-path safe)."""
+def run_playback(datawin_dir, label, workdir, inputs, exit_frame, dump_frame, seed,
+                 capture_frames=None):
+    """Run butterscotch input playback headless (absolute-path safe).
+
+    capture_frames: optional sorted list of frame numbers at which the harness
+    captures the rendered framebuffer to PNG (observation only — upstream
+    --screenshot/--screenshot-at-frame, hook sits post-Runner_drawGUI pre-present
+    in loop.c; costs one glReadPixels each, no effect on game state)."""
     datawin_dir = os.path.abspath(datawin_dir)
     save_dir = tempfile.mkdtemp(prefix=f"bt-save-{label}-", dir=workdir)
     log_path = os.path.join(workdir, f"bt-{label}.log")
@@ -470,6 +487,13 @@ def run_playback(datawin_dir, label, workdir, inputs, exit_frame, dump_frame, se
         "--dump-frame-json", str(dump_frame),
         "--dump-frame-json-file", dump_path,
     ]
+    if capture_frames:
+        # absolute pattern — the runner resolves relative output paths against
+        # the game dir, which would write captures into original/ or the rebuilt
+        # artifact dir. %d is the frame number.
+        cmd += ["--screenshot", os.path.join(workdir, f"px-{label}-f%d.png")]
+        for cf in capture_frames:
+            cmd += ["--screenshot-at-frame", str(cf)]
     with open(log_path, "w") as log:
         proc = subprocess.run(cmd, cwd=datawin_dir, stdout=log,
                       stderr=subprocess.STDOUT, timeout=900)
@@ -553,6 +577,231 @@ def verify_save(save_dir, label, evidence, failures):
     facts["masked_text"] = mask_volatile(ini_text)
     return facts
 
+# ----------------------------------------------------------------------
+# Pixel comparison stage (phase 2, 2026-11-30)
+# ----------------------------------------------------------------------
+# Rendered-output comparison: the harness captures the framebuffer at the pinned
+# frames of tools/verify/pixel_frames.json during BOTH playbacks (upstream
+# screenshot mechanism — post-Runner_drawGUI, pre-present, default framebuffer,
+# RGBA flipped upright, alpha forced opaque). Comparison is perceptual-with-
+# tolerance, never byte-exact-by-fiat: a byte-identical PNG pair is reported as
+# exact, but pairs that differ bytewise are decoded and compared per-channel
+# with the calibrated tolerance above. Calibration measured ZERO self-noise on
+# this harness — the tolerance is pure insurance, documented in pixel_frames.json.
+
+def _decode_png_rgb(path):
+    """Decode a PNG to (width, height, bytes-of-RGB-rows). Prefers PIL; falls
+    back to a minimal pure-python decoder supporting the shapes stb_image_write
+    emits (8-bit colortype 2/6, non-interlaced, all 5 row filters)."""
+    try:
+        from PIL import Image
+        with Image.open(path) as im:
+            rgb = im.convert("RGB")
+            return rgb.size[0], rgb.size[1], rgb.tobytes()
+    except ImportError:
+        pass
+    import struct
+    import zlib
+    raw = open(path, "rb").read()
+    if raw[:8] != b"\x89PNG\r\n\x1a\n":
+        raise ValueError(f"not a png: {path}")
+    pos = 8
+    width = height = colortype = None
+    idat = b""
+    while pos < len(raw):
+        (length,) = struct.unpack(">I", raw[pos:pos + 4])
+        ctype = raw[pos + 4:pos + 8]
+        body = raw[pos + 8:pos + 8 + length]
+        if ctype == b"IHDR":
+            width, height, bitdepth, colortype = struct.unpack(">IIBB", body[:10])
+            if bitdepth != 8 or colortype not in (2, 6) or struct.unpack(">B", body[12:13])[0] != 0:
+                raise ValueError(f"unsupported png shape in {path}: bitdepth {bitdepth} colortype {colortype}")
+        elif ctype == b"IDAT":
+            idat += body
+        pos += 12 + length
+    if width is None or not idat:
+        raise ValueError(f"missing IHDR/IDAT in {path}")
+    bpp = 4 if colortype == 6 else 3
+    stride = width * bpp
+    data = zlib.decompress(idat)
+    out = bytearray()
+    prev = bytearray(stride)
+    idx = 0
+    for _y in range(height):
+        ftype = data[idx]
+        idx += 1
+        row = bytearray(data[idx:idx + stride])
+        idx += stride
+        if ftype == 1:      # Sub
+            for i in range(bpp, stride):
+                row[i] = (row[i] + row[i - bpp]) & 0xFF
+        elif ftype == 2:    # Up
+            for i in range(stride):
+                row[i] = (row[i] + prev[i]) & 0xFF
+        elif ftype == 3:    # Average
+            for i in range(stride):
+                a = row[i - bpp] if i >= bpp else 0
+                row[i] = (row[i] + ((a + prev[i]) >> 1)) & 0xFF
+        elif ftype == 4:    # Paeth
+            for i in range(stride):
+                a = row[i - bpp] if i >= bpp else 0
+                b = prev[i]
+                c = prev[i - bpp] if i >= bpp else 0
+                p = a + b - c
+                pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
+                pred = a if (pa <= pb and pa <= pc) else (b if pb <= pc else c)
+                row[i] = (row[i] + pred) & 0xFF
+        elif ftype != 0:
+            raise ValueError(f"bad png filter {ftype} in {path}")
+        if bpp == 4:
+            for x in range(width):
+                out += row[x * 4:x * 4 + 3]
+        else:
+            out += row
+        prev = row
+    return width, height, bytes(out)
+
+
+def _png_stats(path_a, path_b):
+    """Per-channel absolute-delta statistics for two PNGs. Returns dict with
+    max/mean/p99 per-channel deltas, count and fraction of pixels with any
+    channel beyond PIXEL_MAX_CHANNEL_DELTA, byte-identity fast path result, and
+    shape agreement. numpy-accelerated when available."""
+    ba = open(path_a, "rb").read()
+    bb = open(path_b, "rb").read()
+    stats = {"byte_identical": ba == bb}
+    if ba == bb:
+        stats.update({"max_delta": 0, "mean_delta": 0.0, "p99_delta": 0.0,
+                      "pixels_beyond": 0, "fraction_beyond": 0.0,
+                      "width": None, "height": None, "shape_mismatch": False})
+        return stats
+    wa, ha, ra = _decode_png_rgb(path_a)
+    wb, hb, rb = _decode_png_rgb(path_b)
+    stats["width"], stats["height"] = wa, ha
+    if (wa, ha) != (wb, hb):
+        stats.update({"shape_mismatch": True, "shape_other": [wb, hb],
+                      "max_delta": 255, "mean_delta": 255.0, "p99_delta": 255.0,
+                      "pixels_beyond": wa * ha, "fraction_beyond": 1.0})
+        return stats
+    stats["shape_mismatch"] = False
+    n = wa * ha
+    try:
+        import numpy as np
+        ia = np.frombuffer(ra, dtype=np.uint8).astype(np.int16).reshape(n, 3)
+        ib = np.frombuffer(rb, dtype=np.uint8).astype(np.int16).reshape(n, 3)
+        d = np.abs(ia - ib)
+        rowmax = d.max(axis=1)
+        beyond = int((rowmax > PIXEL_MAX_CHANNEL_DELTA).sum())
+        stats.update({
+            "max_delta": int(d.max()),
+            "mean_delta": float(d.mean()),
+            "p99_delta": float(np.percentile(d, 99)),
+            "pixels_beyond": beyond,
+            "fraction_beyond": beyond / n,
+        })
+    except ImportError:
+        maxd = 0
+        total = 0
+        beyond = 0
+        deltas = []
+        for i in range(0, len(ra), 3):
+            m = 0
+            for c in range(3):
+                dd = abs(ra[i + c] - rb[i + c])
+                total += dd
+                if dd > m:
+                    m = dd
+            deltas.append(m)
+            if m > maxd:
+                maxd = m
+            if m > PIXEL_MAX_CHANNEL_DELTA:
+                beyond += 1
+        deltas.sort()
+        stats.update({
+            "max_delta": maxd,
+            "mean_delta": total / (n * 3),
+            "p99_delta": deltas[int(n * 0.99)] if n else 0,
+            "pixels_beyond": beyond,
+            "fraction_beyond": beyond / n,
+        })
+    return stats
+
+
+def load_pixel_frames(path):
+    """(sorted frame list, per-frame info dict, tolerance dict) from
+    pixel_frames.json. Returns ([], {}, {}) when the file is absent — the pixel
+    stage then skips with an evidence line rather than failing, keeping the
+    verifier usable on suites without pinned frames."""
+    if not os.path.exists(path):
+        return [], {}, {}
+    spec = json.load(open(path))
+    frames = sorted(int(f) for f in spec.get("frames", {}))
+    return frames, spec.get("frames", {}), spec.get("calibration", {}).get("tolerance", {})
+
+
+def compare_pixel_captures(workdir, frames, frame_info, evidence, failures):
+    """Compare the px-orig/px-rebuilt capture pairs at every pinned frame.
+    Populates evidence/failures; returns the per-frame stats list for the
+    result json."""
+    per_frame = []
+    identical_count = 0
+    for f in frames:
+        pa = os.path.join(workdir, f"px-orig-f{f}.png")
+        pb = os.path.join(workdir, f"px-rebuilt-f{f}.png")
+        info = frame_info.get(str(f), {})
+        label = info.get("label", "")
+        entry = {"frame": f, "label": label, "room": info.get("room")}
+        missing = [p for p in (pa, pb) if not os.path.exists(p)]
+        if missing:
+            failures.append(
+                f"PIXEL CAPTURE MISSING at frame {f} ({label}): "
+                f"{[os.path.basename(m) for m in missing]} — the harness did not write "
+                f"the framebuffer capture; capture regressions are gate failures")
+            entry["status"] = "missing"
+            per_frame.append(entry)
+            continue
+        try:
+            stats = _png_stats(pa, pb)
+        except Exception as ex:
+            failures.append(f"PIXEL COMPARE HARNESS ERROR at frame {f} ({label}): {ex}")
+            entry["status"] = "harness-error"
+            per_frame.append(entry)
+            continue
+        entry.update(stats)
+        if stats["byte_identical"]:
+            identical_count += 1
+            entry["status"] = "identical"
+        elif stats["shape_mismatch"]:
+            entry["status"] = "diverged"
+            failures.append(
+                f"PIXEL DIMENSION DIVERGENCE at frame {f} ({label}): "
+                f"{stats['width']}x{stats['height']} vs {stats['shape_other'][0]}x{stats['shape_other'][1]}")
+        elif (stats["max_delta"] <= PIXEL_MAX_CHANNEL_DELTA
+              and stats["fraction_beyond"] <= PIXEL_MAX_CHANGED_FRACTION):
+            entry["status"] = "within-tolerance"
+        else:
+            entry["status"] = "diverged"
+            failures.append(
+                f"PIXEL DIVERGENCE at frame {f} ({label}, room {info.get('room')}): "
+                f"max channel delta {stats['max_delta']}, mean {stats['mean_delta']:.3f}, "
+                f"p99 {stats['p99_delta']:.2f}, {stats['pixels_beyond']} pixels "
+                f"({stats['fraction_beyond'] * 100:.3f}%) beyond {PIXEL_MAX_CHANNEL_DELTA} "
+                f"(tolerance {PIXEL_MAX_CHANGED_FRACTION * 100:.2f}%) — "
+                f"captures: px-orig-f{f}.png vs px-rebuilt-f{f}.png")
+        per_frame.append(entry)
+    n = len(frames)
+    diverged = [e for e in per_frame if e["status"] == "diverged"]
+    within = [e for e in per_frame if e["status"] == "within-tolerance"]
+    if not diverged:
+        msg = f"pixel verification: {n}/{n} pinned frames compared"
+        if identical_count == n:
+            msg += " — ALL byte-identical (rendered output exactly matches across original/rebuilt)"
+        else:
+            msg += (f" — {identical_count} byte-identical, {len(within)} within tolerance "
+                    f"(<=delta {PIXEL_MAX_CHANNEL_DELTA}, <={PIXEL_MAX_CHANGED_FRACTION * 100:.2f}% pixels), none diverged")
+        evidence.append(msg)
+    return per_frame
+
 
 def main():
     ap = argparse.ArgumentParser()
@@ -560,6 +809,10 @@ def main():
     ap.add_argument("--rebuilt", required=True, help="rebuilt data.win dir")
     ap.add_argument("--out", required=True, help="output workdir (MUST be absolute)")
     ap.add_argument("--suite", default=DEFAULT_SUITE, help="playback suite json")
+    ap.add_argument("--pixel-frames", default=DEFAULT_PIXEL_FRAMES,
+                    help="pinned framebuffer-capture frames json (pixel stage); absent file = stage skipped")
+    ap.add_argument("--skip-pixels", action="store_true",
+                    help="skip the framebuffer pixel comparison stage")
     args = ap.parse_args()
 
     if not os.path.isabs(args.out):
@@ -590,12 +843,23 @@ def main():
     dump_frame = int(meta.get("dump_frame", exit_frame - 1))
     seed = int(meta.get("seed", 1337))
 
+    # --- pixel stage setup (phase 2): pinned capture frames ---
+    pixel_frames = []
+    pixel_frame_info = {}
+    if not args.skip_pixels:
+        pixel_frames, pixel_frame_info, _tol = load_pixel_frames(args.pixel_frames)
+        # never capture past the end of the run — a frame beyond exit_frame
+        # would silently never land and be reported as a missing capture
+        pixel_frames = [f for f in pixel_frames if f <= exit_frame]
+
     print(f"running playbacks in parallel: original + rebuilt (exit frame {exit_frame}, seed {seed}) ...", flush=True)
     t0 = time.time()
     from concurrent.futures import ThreadPoolExecutor
     with ThreadPoolExecutor(max_workers=2) as pool:
-        fut_o = pool.submit(run_playback, args.original, "orig", workdir, runner_inputs, exit_frame, dump_frame, seed)
-        fut_r = pool.submit(run_playback, args.rebuilt, "rebuilt", workdir, runner_inputs, exit_frame, dump_frame, seed)
+        fut_o = pool.submit(run_playback, args.original, "orig", workdir, runner_inputs, exit_frame, dump_frame, seed,
+                            capture_frames=pixel_frames or None)
+        fut_r = pool.submit(run_playback, args.rebuilt, "rebuilt", workdir, runner_inputs, exit_frame, dump_frame, seed,
+                            capture_frames=pixel_frames or None)
         log_orig, dump_orig, save_orig, rc_orig = fut_o.result()
         log_reb, dump_reb, save_reb, rc_reb = fut_r.result()
     print(f"  both done in {time.time() - t0:.1f}s (rc orig={rc_orig}, rebuilt={rc_reb})")
@@ -712,6 +976,28 @@ def main():
             else:
                 failures.append("SETTINGS DIVERGENCE: settings.vs differs original vs rebuilt")
 
+    # --- pixel comparison stage (phase 2) ---
+    # Rendered-output verification at the pinned frames. The captures are
+    # already on disk from the playbacks themselves — this stage is pure
+    # comparison. Divergence here means the rendered frame differs even though
+    # logical state may be identical (shader/blend/atlas/draw-order class bugs).
+    pixel_stage = None
+    if args.skip_pixels:
+        evidence.append("pixel verification: skipped (--skip-pixels)")
+    elif not pixel_frames:
+        evidence.append("pixel verification: no pinned frames (pixel_frames.json absent or empty) — stage inactive")
+    else:
+        pixel_per_frame = compare_pixel_captures(workdir, pixel_frames, pixel_frame_info, evidence, failures)
+        pixel_stage = {
+            "frames": pixel_per_frame,
+            "tolerance": {
+                "max_channel_delta": PIXEL_MAX_CHANNEL_DELTA,
+                "max_changed_pixel_fraction": PIXEL_MAX_CHANGED_FRACTION,
+                "calibration": "zero self-noise measured 2026-11-30 (30/30 full-suite frames byte-identical "
+                               "across back-to-back same-binary runs) — tolerance is insurance only",
+            },
+        }
+
     verdict = compute_verdict(failures, len(harness_masks))
     results = {
         "verdict": verdict,
@@ -721,6 +1007,7 @@ def main():
         "evidence": evidence,
         "failures": failures,
         "harness_masks": harness_masks,
+        "pixel_stage": pixel_stage,
         "orig": {
             "transitions": len(seq_o),
             "segments": parsed["orig"]["segments"],

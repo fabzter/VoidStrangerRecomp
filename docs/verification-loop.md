@@ -208,6 +208,64 @@ repack (was a 1264MB PCM decode before `sounds.py`). Regression cost had it
 stayed broken: ~1.1GB extra disk+memory in every compile artifact, plus 32
 stereo sfx silently downmixed to mono.
 
+## The pixel verification stage (phase 2, 2026-11-30)
+
+Stage 2's playback comparison now includes a **rendered-output dimension**:
+the same input playbacks additionally capture the harness framebuffer at 13
+pinned frames (`tools/verify/pixel_frames.json`) in BOTH runs, using the
+upstream Butterscotch `--screenshot`/`--screenshot-at-frame` mechanism —
+the hook sits post-`Runner_drawGUI`, pre-present, reads the default
+framebuffer with `glReadPixels`, and writes PNGs (`px-orig-f<N>.png` /
+`px-rebuilt-f<N>.png` in the playback workdir). Capture is observation only:
+one glReadPixels per pinned frame, no effect on game state.
+
+Why this is not redundant with the state diff: the frame dump compares
+logical instance state. A texture-atlas misalignment, a broken blend mode, a
+wrong draw order, or a shader rendering garbage leaves every state cell
+identical while the game is visually broken. The tamper proof below is the
+demonstration: `spr_boulder`'s atlas coordinates shifted by 4 texels passes
+every behavioral stage bit-identically and fails exactly the pixel frames
+where boulders are visible.
+
+Comparison semantics (`playback_diff.py`, `compare_pixel_captures`):
+
+- Per pinned frame, the orig/rebuilt PNG pair is first compared byte-exact
+  (the fast path — on a correct rebuild every frame is byte-identical, see
+  calibration). Pairs that differ bytewise are decoded (PIL, with a verified
+  pure-python fallback decoder) and compared per-channel: max/mean/p99
+  absolute delta plus the count and fraction of pixels with any channel
+  beyond the tolerance. Divergence names the frame, its suite label, and the
+  room in the failure line; per-frame stats land in
+  `playback-diff-result.json` under `pixel_stage`.
+- **Calibration (S1 spike, 2026-11-30): rasterization is bit-deterministic
+  on this harness.** Two back-to-back same-binary full-suite runs produced
+  byte-identical captures at all 30 probe frames — 8,709,120 pixels compared,
+  max per-channel delta 0, zero changed pixels. The tolerance
+  (`max_channel_delta 8`, `<=0.01% of pixels` beyond it — 29 of 290,304; even one corrupted 16x16 sprite at 3x scale is 0.79% of a frame, 79x the bound) is therefore pure
+  insurance against host/driver noise never observed here, not a measured
+  noise floor. The game's 4-shade grayscale palette means any genuine
+  regression shifts pixel populations by >=64 intensity steps — far outside
+  the tolerance window.
+- Frame selection is pinned, not heuristic: 13 frames chosen for maximal
+  visual-feature diversity and verified visually against the suite timeline
+  (contact-sheet evidence in `out/phase2-pixel-report.md`): intro cinematic
+  art, gameplay+HUD, the rm_0008 boulder puzzle (obj_boulder uses
+  shader_clamp_white), enemy patrol rooms, a fully-typed textbox (font
+  rendering), the memories-album menu, the nun dialogue portrait, glass
+  floor pre/post shatter, the rm_0095 hazard room, the YOU'VE FALLEN
+  gameover overlay, and the dream-battle mid-combat frame (obj_enemy_cif's
+  shader_wavy surface pipeline — the custom-shader surface).
+
+What it does NOT prove: butterscotch is a reimplementation of GameMaker's
+renderer, and both runs share it — a butterscotch rendering bug affects both
+sides identically and is invisible. This stage catches asset/semantic
+regressions (packing, coords, ordering, blend state as configured by game
+data), never harness-fidelity bugs. The official-runner Metal pipeline
+remains the separate oracle/screencapture concern of Phase 4.
+
+`--skip-pixels` disables the stage for fast iteration; an absent
+`pixel_frames.json` deactivates it with an evidence line rather than failing.
+
 ## The oracle stage (optional, informational)
 
 `--oracle` boots the rebuilt data.win on the official 2023.6-generation YoYo
@@ -233,9 +291,12 @@ The gate is strong where it looks and blind where it doesn't. Honest list:
 2. **Music loop points.** Both runners play looped music without errors, but
    loop-point exactness (a flagged fidelity trap since the decompilation
    report) is not compared — deferred to Phase 4 fidelity tiers.
-3. **Visual/audio fidelity.** The comparison is state-deep, not pixel- or
-   waveform-deep: rendering and mixing are neither captured nor diffed.
-   Deferred to Phase 4 tiers (oracle capture comparison).
+3. **Audio waveform fidelity + harness rendering fidelity.** Rendering is
+   pixel-diffed since phase 2 (see the pixel verification stage above) — but
+   only inside butterscotch's reimplemented renderer, shared by both runs, so
+   butterscotch-fidelity bugs remain invisible; the official Metal pipeline is
+   unverified (Phase 4 oracle capture). Audio mixing/waveforms are neither
+   captured nor diffed; asset-level audio bytes ARE proven by stage 1b.
 4. **Wall-clock-masked cells.** Six hex windows in the save comparison are
    masked (proven volatile; 3.3% of the Player Info payload). A behavioral
    change confined *exclusively* to those cells would be invisible — but those

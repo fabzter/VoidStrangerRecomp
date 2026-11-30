@@ -1,0 +1,78 @@
+{
+  "_comment": "Pinned framebuffer capture frames for the pixel verification stage of playback_diff.py (phase 2, 2026-11-30). Frames chosen for maximal visual-feature diversity across the playback_suite.json timeline; every frame verified visually against out/verify-derived room-entry timings and a full-suite capture exploration run (out/phase2-pixel-report.md carries the evidence). All frames land mid-segment (never inside room-transition fade windows). Frame indices are runner frame counts, identical across original/rebuilt because suite playback is frame-exact deterministic.",
+  "frames": {
+    "450": {
+      "label": "intro cinematic (rm_intro)",
+      "room": "rm_intro",
+      "features": ["full-screen animated background art", "silhouette sprite layers", "non-tilemap drawing"]
+    },
+    "660": {
+      "label": "rm_1intro gameplay + HUD",
+      "room": "rm_1intro",
+      "features": ["tile floor grid", "player sprite", "enemy sprites", "HUD text (HP07/B001)", "hud icons"]
+    },
+    "2850": {
+      "label": "rm_0008 boulder puzzle mid-push",
+      "room": "rm_0008",
+      "features": ["boulder sprites (obj_boulder uses shader_clamp_white when flashing)", "checkerboard puzzle floor", "player sprite mid-geometry"]
+    },
+    "3100": {
+      "label": "rm_0009 corridor + enemy patrol",
+      "room": "rm_0009",
+      "features": ["enemy sprite animation", "wall tile variety", "digged tile edges"]
+    },
+    "3600": {
+      "label": "rm_0010 multi-enemy room",
+      "room": "rm_0010",
+      "features": ["multiple distinct enemy sprites", "tile transitions", "hud counters"]
+    },
+    "3900": {
+      "label": "rm_0010 textbox open: item acquire",
+      "room": "rm_0010",
+      "features": ["textbox UI chrome", "font rendering (fully-typed: '[You acquired a locust idol]')", "gameplay behind overlay"]
+    },
+    "6100": {
+      "label": "rm_0019 memories album menu",
+      "room": "rm_0019",
+      "features": ["album UI panels", "large foreground UI glyphs", "memories album menu font", "BACK label"]
+    },
+    "7000": {
+      "label": "rm_0027 nun dialogue portrait",
+      "room": "rm_0027",
+      "features": ["large dialogue portrait sprite", "dialogue font (fully-typed 'Sheesh.')", "portrait/textbox layering", "player+nun sprites"]
+    },
+    "7350": {
+      "label": "rm_0031 glass floor pre-shatter",
+      "room": "rm_0031",
+      "features": ["glass floor tiles (hatched)", "borderless tile blending", "locust counter HUD"]
+    },
+    "7450": {
+      "label": "rm_0031 glass floor post-shatter + pit",
+      "room": "rm_0031",
+      "features": ["shattered glass tiles", "spawned pit tiles", "tile-state visual regression coverage"]
+    },
+    "7800": {
+      "label": "rm_0095 nm_b enemy room",
+      "room": "rm_0095",
+      "features": ["estate hazard tiles", "nm_b pathfinding enemy", "inner room geometry"]
+    },
+    "9400": {
+      "label": "death gameover screen (YOU'VE FALLEN)",
+      "room": "rm_0019",
+      "features": ["full-screen death overlay", "centered large text banner", "dimmed frozen gameplay behind", "overlay compositing"]
+    },
+    "11200": {
+      "label": "rm_dreamIII_003 dream battle mid-combat",
+      "room": "rm_dreamIII_003",
+      "features": ["boss sprite (obj_enemy_cif uses shader_wavy surface pipeline)", "battle menu UI + choice text", "dialogue line", "black background compositing", "custom-shader surface rendering"]
+    }
+  },
+  "calibration": {
+    "self_divergence_measured": "30/30 frames byte-identical across two back-to-back full-suite same-binary runs (8,709,120 pixels compared, max per-channel delta 0, zero pixels changed)",
+    "tolerance": {
+      "max_channel_delta": 8,
+      "max_changed_pixel_fraction": 0.0001,
+      "rationale": "observed self-noise is exactly zero on this harness (same binary, same GPU, back-to-back, glReadPixels default framebuffer); tolerance exists only as insurance against driver-level nondeterminism on other hosts, NOT because noise was observed. 8/255 per-channel with <=0.01% of pixels (29 of 290,304) allows only isolated microscopic jitter: a 4-shade grayscale palette means any genuine regression shifts whole pixel populations by >=64 intensity steps, and even one corrupted 16x16 sprite at 3x scale covers 0.79% of a frame — 79x the bound. The 0.1% first draft was rejected on this arithmetic."
+    }
+  }
+}
