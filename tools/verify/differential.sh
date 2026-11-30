@@ -221,6 +221,53 @@ if [ "$CHECK_RC" != 0 ]; then
 fi
 stage_log "  rebuild report clean: 0 pinned, 0 asset errors, 0 unmapped/missing tree files, 0 unsupported edits, roundtrip verified"
 
+# ---------- stage 1b: asset-level audio verification (phase 3) ----------
+# Byte-level proof that every tree sound asset flows through the donor+patch
+# rebuild correctly: SOND membership/order/scalars, audiogroup membership +
+# per-index positional ordering, and payload byte equality tree-source vs
+# audiogroupN.dat blob. Fast (seconds) and structural — it catches sound
+# pipeline regressions the behavioral stages cannot (audio playback is
+# non-fatal-absent in the runners; a sound could be silently wrong and every
+# behavioral stage would still PASS). The bulk byte comparison is delegated
+# to generated bash scripts — the python orchestrator must not deep-read or
+# mass-spawn on this host (documented watchdog pathology; same pattern as
+# ide_diff.sh stage 1b).
+stage_log "stage 1b/3: asset-level audio verification (rebuild path)"
+AUDIO_PLAN="$OUT/audio-rebuild"
+set +e
+python3 "$REPO/tools/verify/compare_audio.py" plan     --mode rebuilt --blob "$OUT/rebuilt/data.win" --dat-dir "$OUT/rebuilt"     --tree "$TREE" --plan-dir "$AUDIO_PLAN"     > "$OUT/audio-plan.log" 2>&1
+APLAN_RC=$?
+set -e
+cat "$OUT/audio-plan.log"
+if [ "$APLAN_RC" != 0 ]; then
+    fail_hard "audio verification plan stage failed (harness error — see $OUT/audio-plan.log)"
+fi
+AUDIO_BATCH_FAIL=0
+while IFS= read -r ascript; do
+    bash "$ascript" > "$ascript.out" 2>&1 || AUDIO_BATCH_FAIL=1
+done < <(python3 -c "
+import json
+plan = json.load(open('$AUDIO_PLAN/plan.json'))
+for s in plan['scripts']:
+    print(s['script'])
+")
+if [ "$AUDIO_BATCH_FAIL" != 0 ]; then
+    fail_hard "audio compare batch script failed (harness error — incomplete outputs in $AUDIO_PLAN)"
+fi
+set +e
+python3 "$REPO/tools/verify/compare_audio.py" collect     --plan-dir "$AUDIO_PLAN" --json "$OUT/audio-rebuild-result.json"     > "$OUT/audio-collect.log" 2>&1
+ACOLLECT_RC=$?
+set -e
+cat "$OUT/audio-collect.log"
+if [ "$ACOLLECT_RC" = 2 ]; then
+    fail_hard "audio verification collect stage harness error (see $OUT/audio-collect.log)"
+fi
+if [ "$ACOLLECT_RC" != 0 ]; then
+    VERDICT=FAIL
+    SUMMARY="${SUMMARY}AUDIO DIVERGENCE (rebuild path) — see $OUT/audio-rebuild-result.json
+"
+fi
+
 # ---------- stage 2+3 in parallel: playback diff & smoke ----------
 PB_RC=0
 SMOKE_RC=0

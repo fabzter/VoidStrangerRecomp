@@ -150,6 +150,64 @@ gate, matching upstream's own exit-code semantics (`errors ? 2 : 0`).
 Use `--skip-smoke` for fast iteration (gate ≈ 20s instead of ≈ 5min) — the
 playback diff still catches behavioral regressions in covered systems.
 
+## The audio verification stage (phase 3, 2026-11-30)
+
+Stage 1b of `differential.sh` (and stage 1c of `ide_diff.sh`) is the
+**asset-level audio gate** — `tools/verify/compare_audio.py`. It answers:
+*"do all 325 sound assets' source bytes flow through the rebuild chain
+correctly?"* — WITHOUT proving runtime playback decode (ratified
+methodology: runners treat audio as non-fatal-absent, so behavioral stages
+cannot see sound corruption at all; this stage is the only audio proof).
+
+Per asset, the gate verifies against the artifact under test:
+
+1. **Membership** — every `tree/sounds/_groups.json` asset exists in the
+   artifact's SOND table with the tree-recorded audiogroup membership
+   (GroupID) and per-group audio_id; nothing missing, nothing extra.
+2. **Ordering** — the SOND table's name sequence equals the donor's exactly
+   (both rebuild paths must reproduce it; GML sound references are SOND
+   table indices). Blob tables in the `audiogroup*.dat` files are positional
+   by audio_id — proven across donor audiogroup1/2.dat and the compiled
+   artifacts — so per-index byte equality implies blob-order correctness.
+3. **Scalars + flags** — name/volume/pitch/type/file/effects match tree
+   truth; SOND flags match the **donor** entry (catches compiler-generation
+   flag regressions — this is what caught the uncompressed-repack
+   regression: compiled music flags were 101 vs donor 102).
+4. **Payload bytes** — the `.dat` blob at the asset's audio_id index is
+   byte-equal to `tree/sounds/<name>.<ext>` (cmp-verified, sha256 recorded
+   per mismatch). Byte equality is THE bar: any compression/transcoding the
+   compiler applies is a failure unless characterized and waived (see
+   below).
+
+Watchdog-proof architecture: the bulk byte comparison (~450MB of payloads)
+is delegated to generated per-group bash scripts (tail/head extraction +
+cmp + shasum) executed DIRECTLY by the gate shell — `compare_audio.py plan`
+emits them, `collect` merges outputs. A python process deep-reading or
+mass-spawning through this workload dies to the host watchdog in bash
+contexts (probabilistic ~0.4s-CPU windows — same pathology as stage 1b of
+ide_diff); bash running the identical workload completes in ~1-2s. The
+one-shot `verify` subcommand exists for hosts without the pathology.
+
+**The one documented waiver** (compiled path only): the compressed music
+assets' SOND *file strings*. The donor-era project compressed the devs'
+original wav sources to ogg at compile time; the tree preserves the ogg
+payloads (byte-exact, verified) but the wavs themselves are unrecoverable,
+so the regenerated project's soundFile is `<name>.ogg` and the compiled
+SOND file field reflects that — `<name>.ogg` vs the donor's `<name>.wav`.
+The string is vestigial provenance metadata with no behavioral surface in
+either runner generation; reproducing it is impossible by construction
+(short of re-encoding, which would destroy payload byte equality). Verdict
+becomes `PASS_WITH_WAIVERS` (exit 0) with the count pinned in the report —
+any OTHER file-field divergence fails normally. SFX payloads and metadata
+are exact-wav on both paths, so no waiver applies to them.
+
+What green means after the 2026-11-30 fix: 325/325 payloads byte-equal on
+BOTH paths, SOND order/membership/scalars/flags exact, and the compiled
+`audiogroup_music.dat` is byte-identical to the donor's 166MB verbatim-ogg
+repack (was a 1264MB PCM decode before `sounds.py`). Regression cost had it
+stayed broken: ~1.1GB extra disk+memory in every compile artifact, plus 32
+stereo sfx silently downmixed to mono.
+
 ## The oracle stage (optional, informational)
 
 `--oracle` boots the rebuilt data.win on the official 2023.6-generation YoYo

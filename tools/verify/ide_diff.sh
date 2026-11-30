@@ -138,6 +138,59 @@ if [ "$DIGEST_FAIL" != 0 ]; then
     fail_hard "big-file digest mismatch — extraction corrupted (see $DIGEST_PROOF)"
 fi
 
+# ---------- stage 1c: asset-level audio verification of the IDE artifact ----------
+# Byte-level proof that every tree sound asset flows through the Igor compile
+# correctly: SOND membership/order/scalars/flags vs the donor baseline,
+# audiogroup membership + positional ordering, payload byte equality against
+# tree sources. Runs on the CHAIN-VERIFIED extracted copies (game.ios +
+# audiogroup_<name>.dat are clonefile-verbatim from the compile output,
+# digest-proven in stage 1b above). The compiled artifact carries the
+# documented compressed-ogg file-field waiver (donor-era wav provenance
+# irreproducible by construction) — PASS_WITH_WAIVERS exits 0 and is
+# reported in the evidence, FAIL exits 1.
+stage_log "stage 1c/3: asset-level audio verification (IDE compile path)"
+AUDIO_PLAN="$OUT/audio-ide"
+set +e
+python3 "$REPO/tools/verify/compare_audio.py" plan     --mode compiled --blob "$EXTRACT_DIR/data.win" --dat-dir "$EXTRACT_DIR"     --tree "$REPO/tree" --plan-dir "$AUDIO_PLAN"     > "$OUT/audio-plan.log" 2>&1
+APLAN_RC=$?
+set -e
+cat "$OUT/audio-plan.log"
+if [ "$APLAN_RC" != 0 ]; then
+    fail_hard "audio verification plan stage failed (harness error — see $OUT/audio-plan.log)"
+fi
+AUDIO_BATCH_FAIL=0
+while IFS= read -r ascript; do
+    bash "$ascript" > "$ascript.out" 2>&1 || AUDIO_BATCH_FAIL=1
+done < <(python3 -c "
+import json
+plan = json.load(open('$AUDIO_PLAN/plan.json'))
+for s in plan['scripts']:
+    print(s['script'])
+")
+if [ "$AUDIO_BATCH_FAIL" != 0 ]; then
+    fail_hard "audio compare batch script failed (harness error — incomplete outputs in $AUDIO_PLAN)"
+fi
+set +e
+python3 "$REPO/tools/verify/compare_audio.py" collect     --plan-dir "$AUDIO_PLAN" --json "$OUT/audio-ide-result.json"     > "$OUT/audio-collect.log" 2>&1
+ACOLLECT_RC=$?
+set -e
+cat "$OUT/audio-collect.log"
+if [ "$ACOLLECT_RC" = 2 ]; then
+    fail_hard "audio verification collect stage harness error (see $OUT/audio-collect.log)"
+fi
+if [ "$ACOLLECT_RC" != 0 ]; then
+    echo ""
+    echo "=== VERDICT: FAIL — IDE artifact audio divergence (asset-level) ==="
+    echo "  audio report: $OUT/audio-ide-result.json"
+    exit 1
+fi
+AUDIO_VERDICT="$(python3 -c "import json; print(json.load(open('$OUT/audio-ide-result.json'))['verdict'])")"
+if [ "$AUDIO_VERDICT" = "PASS_WITH_WAIVERS" ]; then
+    stage_log "  audio verification PASS_WITH_WAIVERS — documented compressed-ogg file-field waivers only"
+else
+    stage_log "  audio verification PASS — all 325 assets byte-traced"
+fi
+
 # ---------- stage 2: playback diff ----------
 stage_log "stage 2/3: butterscotch playback comparison original-vs-ide-artifact"
 set +e

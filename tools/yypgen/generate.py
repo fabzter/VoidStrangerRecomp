@@ -415,6 +415,13 @@ def build(outdir=None, scaffold_dir=None, tree_dir=None, platforms=("mac",), don
     import tiles
     tiles.inject(outdir, report, tree_dir=tree_dir)
 
+    # phase 3: sound conversion attributes from donor truth (compression bit,
+    # channel format, sample rate) — without this the compiler decodes music
+    # to PCM (~1.1GB regression) and downmixes stereo sfx to mono. Must run
+    # before the platform layer, order-independent of the other injectors.
+    import sounds
+    sounds.inject(outdir, report, tree_dir=tree_dir)
+
     # F1: texture groups last — the sweep covers every resource the earlier
     # injectors create (scaffold sprites, synthesized backing sprites +
     # tilesets, fonts), so it must run after all of them.

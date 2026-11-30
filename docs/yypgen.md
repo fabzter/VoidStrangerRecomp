@@ -184,9 +184,21 @@ claims per dimension, so future readers know exactly what is and isn't proven:
   distinguishable from a legitimately absent table only by the mapping-report
   string. If you refactor treebuilder, check
   `yypgen-mapping-report.json`'s `creation_order_source` after generating.
-- **Compiled audiogroups are uncompressed repacks** (music .dat ~1.2GB vs the
-  donor's compressed pair) — memory/disk footprint only; audio is non-fatal-absent
-  in both runners.
+- ~~Compiled audiogroups are uncompressed repacks~~ **fixed 2026-11-30**
+  (`sounds.py`, phase 3): the scaffold's blanket conversion config
+  (compression 0 / channelFormat 0 on every sound) is now overwritten from
+  tree truth per asset — compressed bit from the donor SOND flags,
+  channelFormat/sampleRate from the source's actual attributes. Verified on
+  the compile probe: `audiogroup_music.dat` shrinks 1264MB -> 167MB
+  (byte-identical to the donor's verbatim-ogg repack — the manual's
+  "already OGG + Automatic conversion = copied over" semantics), stereo sfx
+  payloads copy verbatim instead of being downmixed to mono, and the
+  compiled SOND flags match the donor's exactly (102 music / 101 sfx). The
+  asset-level audio gate (`docs/verification-loop.md` §audio) proves all
+  325 payloads byte-equal against tree sources on both rebuild paths; the
+  only residual divergence is the vestigial SOND file string on compressed
+  music (`<name>.ogg` compiled vs `<name>.wav` donor — the dev's original
+  wav sources are unrecoverable provenance metadata, documented waiver).
 - **`test_compile_feasibility.py` rc=2 in the worktree** — pre-existing
   environmental harness error (missing spike artifacts in the worktree layout),
   unrelated to yypgen; documented, not a regression.
