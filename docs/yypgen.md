@@ -191,6 +191,68 @@ claims per dimension, so future readers know exactly what is and isn't proven:
   environmental harness error (missing spike artifacts in the worktree layout),
   unrelated to yypgen; documented, not a regression.
 
+
+## Platform architecture (phase 4, 2026-11-30)
+
+Generation is split into a platform-free content layer and a platform layer:
+
+```
+generate.build(outdir, platforms=("mac",), donor_dir=None)
+  ├── content layer (platform-free): scaffold copy, GML overwrite, enum_decls,
+  │   csv, fonts, shaders, steamstub, tiles, texgroups
+  └── platform layer: platforms.emit_options() + platforms/assets.synthesize()
+```
+
+- `tools/yypgen/platforms/` — options emitters per target. windows/linux key
+  sets are rv2.0 pinned from compile-proven reference projects (the 2024.14
+  project reader is %Name-strict; rv1.x shapes are rejected). Multiple
+  platforms' options coexist in one project by directory convention;
+  `--platform all` emits everything.
+- `platforms/assets.py` — icon/splash synthesis at build time from the donor:
+  exe RT_ICON extraction (pure-python PE walk; PNG entries direct, DIB entries
+  BMP-wrapped for PIL), splash.png passthrough, synthetic windows installer
+  assets. Nothing extracted is committed — all derived per-build. Fallback is
+  generated placeholders + a log line, never silent (the pre-P4 mac compile
+  silently relied on compiler default fallbacks — audit G4).
+- `igor.py` backend seam — `get_backend(name)`: macOS backend is the
+  spike-verified status quo byte-identical; WindowsBackend is best-effort
+  manual-evidence with PROBE-REQUIRED markers; LinuxBackend is a loud stub
+  (the Linux target is remote-shaped: `-- Linux Package` requires
+  `/device=<ubuntu target>`).
+- `build_app.py --platform {mac,windows,linux}` selects generation+compile+collect
+  backend. Non-mac compile paths are structurally wired but unprobed.
+
+### PROBE-REQUIRED unknowns (resolve in the first phase-5 host session)
+
+1. Windows: `%APPDATA%`-family user dir location + licence file format (the
+   plist extension is mac-serialization-shaped — probably wrong on Windows).
+2. Windows: whether the `__YYGMS2__` anti-automation token contract exists at
+   all off-macOS; if yes, which temp dirs. Probe: tokenless compile first.
+3. Windows: exact igor bin subdir (hypothesis `bin/igor/windows/x64/Igor.exe`).
+4. Windows: artifact install layout (option_windows has no output_dir key —
+   resolve from compile-report install_dir, not a hardcoded root).
+5. Linux: the `/device=` remote-target contract end-to-end (SSH target config,
+   whether local-Docker counts, where the .zip lands).
+6. All platforms: runner process comm name for bootcheck pids_fn
+   (macOS is `Mac_Runner`); whether `-debugoutput`/`-output` runner flags are
+   portable.
+7. All platforms: `-r` runner screenshot/input-injection equivalents for the
+   playback harness — butterscotch itself is verified tri-platform portable
+   (CMake + vendored deps + runner.c #ifdef paths), so the oracle travels.
+
+### Phase-5 runbook sketch (when a Windows/Linux host exists)
+
+1. Install GameMaker IDE on the host, log in once (licence material).
+2. Download the pinned runtime (runtime-2024.14.2.256) for the host.
+3. Clone repo, copy original/ donor copy in, pip install Pillow.
+4. Run the probe battery above; correct the backend module values in-place.
+5. `python3 tools/yypgen/build_app.py --platform windows --work <abs>` —
+   generation identical everywhere; only compile+collect are host-side.
+6. Bootcheck equivalent: implement the injectable seams (launch/pids/kill/
+   screencapture) — the log-parse verdict core is platform-free already.
+7. Playback verification: build butterscotch on the host (CMake), run
+   differential.sh + the suite — machinery is portable per the audit.
+
 ## Test suites
 
 | Suite | Covers |
@@ -202,6 +264,7 @@ claims per dimension, so future readers know exactly what is and isn't proven:
 | `test_yypgen_enums.py` | enum canonicalization unit logic |
 | `test_enum_canon_corpus.py` | corpus-wide enum census, residue confinement, decls-file drift guard |
 | `test_yypgen_igor.py` | token math, log parser, compile driver contract (fixture compiles) |
+| `test_yypgen_platforms.py` | platform options schema shapes, host-path lint, macro crossrefs, backend argv, generation determinism — regenerates yyp/ in temp dirs (~80s) |
 | `test_yypgen_bootcheck.py` | boot log parsing, classification, verdict logic, orchestration fakes |
 | `test_ide_diff.py` | extraction + result-schema contract |
 | `test_verification_gate.py`, `test_rebuild_*.py`, `test_enrichment.py`, `test_tree_*.py` | the data.win-path suites (unchanged, must stay green) |
