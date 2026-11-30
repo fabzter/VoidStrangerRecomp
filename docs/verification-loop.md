@@ -380,3 +380,20 @@ that can't catch a planted regression protects nothing; this one does.
   killed by a CPU watchdog — the gate itself is plain bash and safe for
   terminals, but if you drive it programmatically, use a detached/poll
   pattern.
+
+## Coverage vs divergence — the wings lesson (2026-11-30)
+
+A green differential gate proves behavioral IDENTITY, never coverage. During
+phase 1.5 the equipment windows made pit-falls non-fatal in BOTH runs
+identically (wings float re-engages forever) — the death-triggered save
+coverage silently vanished while every gate stage stayed green. The gate can
+only see divergence between sides; it cannot see that both sides fail to reach
+a state.
+
+The discipline this cements: **every coverage claim in the suite requires
+positive state-transition evidence in the original-side capture** (generator
+docstring evidence chains), not just diff-pass. When a window's target
+transition stops firing (e.g. obj_gameover never spawns), the failure is
+invisible to the gate unless the evidence chain is re-verified. Treat suite
+modifications as coverage regressions until the specific transitions are
+re-confirmed in dumps — the diff only guards identity.
