@@ -105,6 +105,10 @@ differential + ide_diff on the refactored pipeline; first build carrying the
 donor-extracted real game icon). P5 is now purely host-access-gated; the seven
 probe-required unknowns are enumerated in docs/yypgen.md.
 
+**2026-11-30 — P1 COMPLETE**: differential PASS + ide_diff playback PASS +
+audio PASS_WITH_WAIVERS on the fixed-generation compile. Coverage depth
+milestone achieved.
+
 **2026-11-30 late — P1 content complete, differential gate PASS** on the
 extended suite (exit frame 12345 vs 7101): nun dialogue, glass hazards, nm
 enemies, memories album, dream-III battle with damage verified, death tail
