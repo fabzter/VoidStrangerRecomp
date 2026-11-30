@@ -233,6 +233,65 @@ Sizes are estimates for planning, not commitments; P1b is the dominant risk
 (spikes enumerated: ~150-field Runner reconstruction, derived caches,
 wall-clock/INI/audio-time policies).
 
+## Builder-check resolutions (2026-11-30)
+
+A fresh builder reviewed this design and raised seven plan-blocking questions.
+Four are settled here as builder calls; three are owner decisions (open, below).
+
+### Settled (my calls)
+
+- **Time model (record + virtualize, not pin).** The reviewer correctly notes
+  `delta_time` IS load-bearing beyond the exercised suite (rhythm arrows,
+  real-time waits, credit/song timers, the orb minigame's "stand still 6 real
+  seconds", counters). Resolution: capture records the actual per-frame time
+  environment (deltaTime sequence, os-time reads, audio positions) into the
+  session log; replay feeds it back exactly (byte-exact by construction); after
+  restore the game's virtual clock resumes from the snapshot's time base so
+  perceived time is continuous across branches. Pinning is rejected — it would
+  alter donor behavior, violating the anti-goal. The oracle's honest claim is
+  "restore reproduces the exact state at the save point," not "the entire future
+  is identical"; post-restore live-time divergence is the save-state branch
+  semantics (see owner Q-A/Q-C).
+- **Identity reference = pinned baseline Butterscotch binary + dual-binary
+  engine-regression gate.** The artifact-vs-artifact gates share one mutable
+  binary and cannot catch engine regressions. Resolution: pin the verified fork
+  commit as the baseline; add a gate running baseline-binary vs modified-binary
+  on the SAME original data.win (state dumps + pixels). The claim is sharpened
+  to "unannotated gameplay provably identical to the verified baseline runtime."
+  Official-runtime fidelity is explicitly NOT the bar (approach A; the fork is
+  the vehicle) — consistent with the predecessor's shared-harness non-goal.
+- **Stage-1 restore is a functional interim, not seamless.** Pure replay cannot
+  yet hand control back in-process (headless boot selects noop audio + hidden
+  window at startup); measured 5-min restore is ~7 s incl. cold start, not ~3 s.
+  Resolution: P1a ships quicksave/quickload/rewind with honest UX (progress
+  feedback, best-effort audio, process relaunch acceptable), explicitly labeled
+  interim. The seamless instant "emulator feel" is P1b (semantic snapshots +
+  audio/surface reconstruction). Owner may pull P1b forward if interim roughness
+  is unacceptable.
+- **Route planner = macro-progression dependency graph, not a puzzle solver.**
+  "Knows what is reachable" means which modes/secrets/endings are unlocked by
+  flags/counters — a curated graph with suggested order, canonical-narrative-
+  first, optional sequence-break hints surfaced as commentary. Room-level
+  sokoban reachability / brand-carveability reasoning is OUT of scope (that is a
+  solver, a different product). Fits the 1-2 wk routing phase.
+
+### Open — owner decisions
+
+- **Q-A. Meta-system visibility:** are save states invisible to the game's
+  anti-save-scumming systems (death-quit/fast-reload counters, demon court), or
+  authentic (the game detects and reacts)? Recommendation: a toggle — invisible
+  by default, explicit "authentic mode" when the owner wants the court to react.
+- **Q-B. Completion scope ("everything"):** core spine (mementos + final memory
+  + endings + main secret modes) vs everything documented (adds 0stRanger shmup,
+  Cif's Challenge, brand chambers, White Void save-deleting ending, sound-test
+  codes, secret fruits, dev room, EX social pixels, the impossible ending).
+  Special cases need handling: save-deleting endings, deliberate crashes,
+  socially gated content, kit-assisted completion.
+- **Q-C. Completion tracking model:** current-timeline tracker (rewind loses
+  credit) vs union-of-experiences ledger (persistent external record of
+  everything witnessed across branches). Sub-question: do kit-forced events
+  count as "experienced"? Recommendation: union ledger, given the goal.
+
 ## What's left to the builder
 
 - Exact snapshot wire format and pointer-fixup strategy.
