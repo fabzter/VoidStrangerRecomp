@@ -105,6 +105,14 @@ differential + ide_diff on the refactored pipeline; first build carrying the
 donor-extracted real game icon). P5 is now purely host-access-gated; the seven
 probe-required unknowns are enumerated in docs/yypgen.md.
 
+**2026-11-30 — P3 COMPLETE**: 325/325 sound assets byte-verified on all three
+paths. The uncompressed-repack regression is FIXED at generation time
+(sounds.py donor-authored config injection): music .dat 1264MB→167MB
+byte-identical to donor, stereo sfx downmix eliminated. One honest waiver
+class: 210 vestigial SOND file-string provenance names, impossible by
+construction with payloads byte-exact — PASS_WITH_WAIVERS is the compiled-path
+verdict vocabulary.
+
 **2026-11-30 — P1 scope amendments from T0 probes** (out/phase1-probes-report.md):
 - PGUP floor-skip chains at 1 FRAME PER ROOM (raw injection, no edge filter) —
   the entire 661-room order is reachable for ~N+10 frames. All cascade-cost
