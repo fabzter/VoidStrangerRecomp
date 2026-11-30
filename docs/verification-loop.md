@@ -397,3 +397,31 @@ transition stops firing (e.g. obj_gameover never spawns), the failure is
 invisible to the gate unless the evidence chain is re-verified. Treat suite
 modifications as coverage regressions until the specific transitions are
 re-confirmed in dumps — the diff only guards identity.
+
+## Verification methodology additions (2026-11-30, battle-tested in phase 1.5)
+
+Facts proven in practice, useful beyond this project:
+
+- **Structural save masking is the only safe kind.** The ds_grid_write /
+  ds_list_write wire format embeds wall-clock cells (playtime accumulator,
+  load/save timestamps, frame integrators — Void Stranger: Player Info
+  (2,0)/(2,1), (9,2)/(9,3), Rcrds[1] and [10][11][12]). Any hex anchoring —
+  start or end-relative — breaks when grid content grows mid-run, and can zero
+  into structural bytes corrupting the parse. The masker walks typed cells by
+  coordinate and zeroes value payloads in place (playback_diff.py).
+- **Multi-boot chaining verifies cycle-gated behavior.** Quit/death-gated
+  mechanics (the demon-court accusation ladder) are unreachable in one session
+  but verifiable as sequential harness invocations sharing a per-side save
+  directory: counters persist in save.vs across boots. Compare per boot and at
+  chain end. Cost is small when overlapped with other gate stages (~17s here).
+- **Game-logic coverage constraints are real and discoverable.** Terminal
+  death and equipment coverage are mutually exclusive in one boot here because
+  secret rooms sit inside the voider zone (deaths become non-terminal
+  restarts). Such constraints must be pinned from GML first, then confirmed
+  empirically — naive input scripts fail silently against them.
+- **Room-order skipping makes deep coverage cheap.** Debug room_goto_next/
+  prev chains reach any room in ~1 frame each; secret rooms are in the room
+  order regardless of their entrances. Every scripted window still needs
+  empirical verification against the donor before inclusion — and re-verified
+  evidence after any suite edit, because green diffs cannot see both-sides
+  failing identically.
