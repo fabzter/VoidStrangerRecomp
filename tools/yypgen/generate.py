@@ -378,7 +378,7 @@ def backgrounds_evidence(tree_dir, report):
     report["backgrounds_injected"] = 0
 
 
-def build(outdir=None, scaffold_dir=None, tree_dir=None):
+def build(outdir=None, scaffold_dir=None, tree_dir=None, platforms=("mac",), donor_dir=None):
     """Build the complete .yyp project. Returns the mapping report dict."""
     scaffold_dir = scaffold_dir or SCAFFOLD
     tree_dir = tree_dir or TREE
@@ -421,8 +421,21 @@ def build(outdir=None, scaffold_dir=None, tree_dir=None):
     import texgroups
     texgroups.inject(outdir, report, tree_dir=tree_dir)
 
-    import options_mac
-    options_mac.write_mac_options(outdir)
+    # Platform layer: options + referenced assets. platforms=None/empty skips
+    # emission entirely (compile-less validation loops); "all" emits every
+    # supported target — they coexist in one project by directory convention.
+    if platforms:
+        if "all" in platforms:
+            platforms = ("mac", "windows", "linux")
+        import platforms as platform_registry
+        written = platform_registry.emit_options(outdir, platforms)
+        report["platforms"] = list(platforms)
+        report["options_written"] = [os.path.relpath(p, outdir) for p in written]
+
+        from platforms import assets
+        donor = donor_dir or os.path.join(REPO, "original")
+        report["option_assets"] = assets.synthesize(
+            outdir, donor, platforms, log=lambda m: print(m))
 
     report_path = os.path.join(outdir, "yypgen-mapping-report.json")
     with open(report_path, "w", encoding="utf-8") as f:
@@ -433,8 +446,15 @@ def build(outdir=None, scaffold_dir=None, tree_dir=None):
 
 if __name__ == "__main__":
     import sys
-    out = sys.argv[1] if len(sys.argv) > 1 else None
-    r = build(outdir=out)
+    argv = sys.argv[1:]
+    plats = None
+    if "--platform" in argv:
+        i = argv.index("--platform")
+        plats = tuple(argv[i + 1].split(","))
+        argv = argv[:i] + argv[i + 2:]
+    out = argv[0] if argv else None
+    kw = {"platforms": plats} if plats else {}
+    r = build(outdir=out, **kw)
     print("object events mapped: %d" % r.get("object_events_mapped", 0))
     print("scripts mapped: %d" % r.get("scripts_mapped", 0))
     print("room creation codes mapped: %d" % r.get("room_creation_codes_mapped", 0))

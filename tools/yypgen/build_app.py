@@ -36,7 +36,7 @@ REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 
 
 def run_pipeline(project_dir=None, work_dir=None, name="void_stranger",
-                 skip_generate=False, timeout=900,
+                 skip_generate=False, timeout=900, platform="mac",
                  generate_fn=None, compile_fn=None, collect_fn=None):
     """generate -> compile -> collect. Returns the pipeline report dict:
 
@@ -47,11 +47,18 @@ def run_pipeline(project_dir=None, work_dir=None, name="void_stranger",
     started = time.time()
     project_dir = project_dir or os.path.join(REPO, "yyp")
     work_dir = work_dir or igor.default_work_dir()
-    generate_fn = generate_fn or (lambda outdir=None: generate.build(outdir=outdir))
+    backend = igor.get_backend(platform)
+    generate_fn = generate_fn or (lambda outdir=None:
+                                  generate.build(outdir=outdir, platforms=(platform,)))
     compile_fn = compile_fn or (lambda pd, work_dir=None, **kw:
-                                igor.compile(pd, work_dir=work_dir, timeout=timeout))
-    collect_fn = collect_fn or (lambda name="void_stranger", **kw:
-                                package.collect_and_sign(name=name, **kw))
+                                igor.compile(pd, work_dir=work_dir, timeout=timeout,
+                                             backend=backend))
+    if platform == "mac":
+        collect_fn = collect_fn or (lambda name="void_stranger", **kw:
+                                    package.collect_and_sign(name=name, **kw))
+    else:
+        collect_fn = collect_fn or (lambda name="void_stranger", **kw:
+                                    package.collect_generic(name=name, platform=platform, **kw))
 
     report = {
         "success": False,
@@ -119,6 +126,10 @@ def main(argv):
     parser.add_argument("--timeout", type=int, default=900)
     parser.add_argument("--skip-generate", action="store_true",
                         help="reuse the existing yyp/ tree instead of regenerating")
+    parser.add_argument("--platform", default="mac",
+                        choices=sorted(igor.BACKENDS),
+                        help="compile target backend; non-mac backends are "
+                             "best-effort pending phase-5 host probes")
     args = parser.parse_args(argv[1:])
 
     args.work = os.path.abspath(os.path.expanduser(args.work))
@@ -128,7 +139,7 @@ def main(argv):
 
     report = run_pipeline(project_dir=args.project, work_dir=args.work,
                           name=args.name, skip_generate=args.skip_generate,
-                          timeout=args.timeout)
+                          timeout=args.timeout, platform=args.platform)
 
     report_path = os.path.join(args.work, "build-report.json")
     with open(report_path, "w", encoding="utf-8") as f:

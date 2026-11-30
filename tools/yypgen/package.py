@@ -127,6 +127,34 @@ def collect_and_sign(name="void_stranger", project_dir=None, install_root=None,
     return signed
 
 
+
+
+# ----------------------------------------------------------------------
+# per-platform collection
+# ----------------------------------------------------------------------
+
+def collect_generic(name="void_stranger", project_dir=None, install_root=None,
+                    platform="windows"):
+    """Collect-only packaging for platforms without a signing step.
+
+    Windows: the artifact is a zip (PackageZip verb) or an unpacked exe dir —
+    no codesign equivalent exists; signtool is optional and out of scope.
+    PROBE-REQUIRED (phase 5): exact install_root layout on Windows
+    (option_windows has no output_dir key — Igor's install layout there is
+    manual-undocumented; hypothesis: <build target dir>, resolve from the
+    compile report's install_dir instead of a hardcoded root).
+    Linux: remote-target shaped — collection happens on the SSH target;
+    this function is a stub raising loudly until the phase-5 probe.
+    """
+    if platform == "linux":
+        raise PackagingError(
+            "Linux collection is remote-target shaped (device contract "
+            "unknown) — phase-5 probe required")
+    raise PackagingError(
+        "windows collect not yet probe-verified — resolve artifact from the "
+        "compile report install_dir in the phase-5 host session")
+
+
 def main(argv):
     import sys
     name = argv[1] if len(argv) > 1 else "void_stranger"

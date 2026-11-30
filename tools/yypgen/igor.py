@@ -124,23 +124,140 @@ class CompileReport:
 
 
 # ----------------------------------------------------------------------
+# per-OS compile backends
+#
+# macOS is the only probe-verified backend — every value below in MacBackend
+# is spike-verified behavior (2026-11-28/29). WindowsBackend is a best-effort
+# implementation from manual.gamemaker.io evidence with explicit
+# PROBE-REQUIRED unknowns; LinuxBackend is a stub because the Linux target is
+# remote-shaped (/device= contract unknown — phase-5 probe session).
+# ----------------------------------------------------------------------
+
+
+class MacBackend:
+    name = "mac"
+    target_tokens = ("mac", "PackageZip")
+    artifact_suffix = ".app"
+    options_subdir = "mac"
+    display_name_key = "option_mac_display_name"
+
+    def igor_binary(self, runtime_root):
+        return os.path.join(runtime_root, "bin/igor/osx/arm64/Igor")
+
+    def user_dir(self):
+        return os.path.expanduser(GMS2_USER_DIR)
+
+    def licence_file(self):
+        return os.path.expanduser(LICENCE_PLIST)
+
+    def extra_token_dirs(self):
+        """Darwin-specific real user TMPDIR — the token contract was
+        reverse-engineered on macOS (brief fact #2)."""
+        try:
+            real = subprocess.run(["getconf", "DARWIN_USER_TEMP_DIR"],
+                                  capture_output=True, text=True).stdout.strip()
+        except Exception:
+            real = ""
+        return [real] if real else []
+
+    def runtime_root(self):
+        return RUNTIME_ROOT
+
+
+class WindowsBackend:
+    """Best-effort, NOT probe-verified. Evidence: manual.gamemaker.io
+    'Building & Testing via Command Line'. Every PROBE-REQUIRED item must be
+    confirmed in the first real Windows host session (phase 5) — treat the
+    values as documentation-bearing hypotheses, not facts."""
+    name = "windows"
+    # manual examples: -- Windows PackageZip | PackageNsis (camelCase target)
+    target_tokens = ("Windows", "PackageZip")
+    artifact_suffix = ".exe"
+    options_subdir = "windows"
+    display_name_key = "option_windows_display_name"
+
+    def igor_binary(self, runtime_root):
+        # manual: Igor.exe lives under the runtime's igor bin dir; exact arch
+        # subdir unverified — PROBE-REQUIRED (likely bin/igor/windows/x64/)
+        return os.path.join(runtime_root, "bin/igor/windows/x64/Igor.exe")
+
+    def user_dir(self):
+        # PROBE-REQUIRED: manual documents the IDE must have been logged in
+        # once; the user-dir LOCATION on Windows is unverified. Hypothesis:
+        # %APPDATA%/GameMakerStudio2/<user>_<id> mirroring macOS shape.
+        return os.path.join(os.environ.get("APPDATA", ""),
+                            "GameMakerStudio2")
+
+    def licence_file(self):
+        # PROBE-REQUIRED: plist extension is mac-serialization-shaped;
+        # Windows licence material format is unknown.
+        return os.path.join(self.user_dir(), "licence.plist")
+
+    def extra_token_dirs(self):
+        # PROBE-REQUIRED: whether the __YYGMS2__ token contract exists at all
+        # off-macOS. Hypothesis: %TEMP% only (no getconf equivalent).
+        return []
+
+    def runtime_root(self):
+        # manual: C:\ProgramData\GameMakerStudio2\Cache\runtimes\
+        return os.path.join(
+            os.environ.get("ProgramData", "C:\\ProgramData"),
+            "GameMakerStudio2", "Cache", "runtimes", RUNTIME_VERSION)
+
+
+class LinuxBackend:
+    """STUB — the Linux target is remote-shaped in GameMaker: '-- Linux
+    Package' requires /device=[device_IDE_Name] naming an Ubuntu SSH target
+    (manual evidence). Compiling Linux locally is not a documented path;
+    phase 5 must probe the device contract on real infrastructure before
+    this backend can compile anything."""
+    name = "linux"
+    target_tokens = ("Linux", "Package")
+    artifact_suffix = ""
+    options_subdir = "linux"
+    display_name_key = "option_linux_display_name"
+
+    def igor_binary(self, runtime_root):
+        raise IgorError(
+            "Linux compile is remote-shaped (/device= Ubuntu target) — "
+            "phase-5 probe required; see docs/superpowers/specs/"
+            "2026-11-29-phase4-multiplatform-readiness.md")
+
+    def user_dir(self):
+        raise IgorError("Linux backend stub — phase-5 probe required")
+
+    def licence_file(self):
+        raise IgorError("Linux backend stub — phase-5 probe required")
+
+    def extra_token_dirs(self):
+        return []
+
+    def runtime_root(self):
+        raise IgorError("Linux backend stub — phase-5 probe required")
+
+
+BACKENDS = {"mac": MacBackend, "windows": WindowsBackend, "linux": LinuxBackend}
+
+
+def get_backend(name=None):
+    """Backend instance for a platform name; default mac (status quo)."""
+    return BACKENDS[name or "mac"]()
+
+
+# ----------------------------------------------------------------------
 # anti-automation token
 # ----------------------------------------------------------------------
 
-def token_dirs(temp_dir):
-    """Every directory the token must land in: the --temp dir, the REAL user
-    TMPDIR (getconf DARWIN_USER_TEMP_DIR), and the process-env TMPDIR —
-    deduped, order stable."""
+def token_dirs(temp_dir, backend=None):
+    """Every directory the token must land in: the --temp dir, backend-specific
+    extra dirs (macOS: the REAL user TMPDIR via getconf DARWIN_USER_TEMP_DIR),
+    and the process-env TMPDIR — deduped, order stable."""
+    backend = backend or get_backend()
     dirs = []
     if temp_dir:
         dirs.append(temp_dir)
-    try:
-        real = subprocess.run(["getconf", "DARWIN_USER_TEMP_DIR"],
-                              capture_output=True, text=True).stdout.strip()
-    except Exception:
-        real = ""
-    if real:
-        dirs.append(real)
+    for d in backend.extra_token_dirs():
+        dirs.append(d)
     env_tmp = os.environ.get("TMPDIR")
     if env_tmp:
         dirs.append(env_tmp)
@@ -261,26 +378,29 @@ def resolve_project_file(project):
     raise IgorError("project path does not exist or is not a .yyp: %s" % project)
 
 
-def resolve_igor_binary(runtime_root=None):
+def resolve_igor_binary(runtime_root=None, backend=None):
+    backend = backend or get_backend()
     root = runtime_root or RUNTIME_ROOT
-    binary = os.path.join(root, "bin/igor/osx/arm64/Igor")
+    binary = backend.igor_binary(root)
     if not os.path.isfile(binary):
         raise IgorError("Igor binary missing: %s" % binary)
     return binary
 
 
 def build_igor_command(project_dir, temp_dir, out_dir,
-                       igor_path=None, runtime_root=None):
-    """The exact verbatim invocation (brief fact #1)."""
+                       igor_path=None, runtime_root=None, backend=None):
+    """The exact verbatim invocation (brief fact #1) for the backend's target.
+    macOS default is byte-identical to the spike-proven invocation."""
+    backend = backend or get_backend()
     yyp = resolve_project_file(project_dir)
     project_dir = os.path.dirname(yyp)
     root = runtime_root or RUNTIME_ROOT
     if igor_path:
         binary = igor_path
     else:
-        binary = resolve_igor_binary(root)
-    uf = os.path.expanduser(GMS2_USER_DIR)
-    lf = os.path.expanduser(LICENCE_PLIST)
+        binary = resolve_igor_binary(root, backend=backend)
+    uf = os.path.expanduser(backend.user_dir())
+    lf = os.path.expanduser(backend.licence_file())
     return [
         binary,
         "--project=" + yyp,
@@ -292,32 +412,34 @@ def build_igor_command(project_dir, temp_dir, out_dir,
         "--temp=" + temp_dir,
         "--of=" + out_dir,
         "--config=Default",
-        "mac",
-        "PackageZip",
-    ]
+    ] + list(backend.target_tokens)
 
 
 # ----------------------------------------------------------------------
 # artifact extraction helpers
 # ----------------------------------------------------------------------
 
-def read_display_name(project_dir):
-    """option_mac_display_name from the project's options/mac/options_mac.yy
-    (lenient GM json). None when absent/unparseable."""
-    opts = os.path.join(project_dir, "options", "mac", "options_mac.yy")
+def read_display_name(project_dir, backend=None):
+    """The backend's display-name option from the project's
+    options/<platform>/options_<platform>.yy (lenient GM json).
+    None when absent/unparseable."""
+    backend = backend or get_backend()
+    opts = os.path.join(project_dir, "options", backend.options_subdir,
+                        "options_%s.yy" % backend.options_subdir)
     if not os.path.isfile(opts):
         return None
     try:
         with open(opts, encoding="utf-8") as f:
             s = f.read()
         s = re.sub(r",(\s*[}\]])", r"\1", s)
-        return json.loads(s).get("option_mac_display_name")
+        return json.loads(s).get(backend.display_name_key)
     except Exception:
         return None
 
 
-def collect_artifacts(parsed, out_dir, project_dir):
+def collect_artifacts(parsed, out_dir, project_dir, backend=None):
     """Existence-checked artifact paths. Keys: game_zip, install_dir, app."""
+    backend = backend or get_backend()
     artifacts = {}
     game_zip = parsed.game_zip
     if game_zip and os.path.isfile(game_zip):
@@ -330,10 +452,10 @@ def collect_artifacts(parsed, out_dir, project_dir):
     install_dir = parsed.install_dir
     if install_dir:
         artifacts["install_dir"] = install_dir
-        display = read_display_name(project_dir)
+        display = read_display_name(project_dir, backend=backend)
         if display:
-            app = os.path.join(install_dir, display + ".app")
-            if os.path.isdir(app):
+            app = os.path.join(install_dir, display + backend.artifact_suffix)
+            if os.path.isdir(app) or os.path.isfile(app):
                 artifacts["app"] = app
     return artifacts
 
@@ -347,13 +469,14 @@ class CompileJob:
     CompileReport once finished. wait(timeout) blocks for the report."""
 
     def __init__(self, proc, log_path, log_file, project_dir, out_dir,
-                 started_at):
+                 started_at, backend=None):
         self._proc = proc
         self._log_path = log_path
         self._log_file = log_file
         self._project_dir = project_dir
         self._out_dir = out_dir
         self._started_at = started_at
+        self._backend = backend or get_backend()
         self._report = None
         # Igor spawns with start_new_session: it IS its process-group leader,
         # pgid == pid. Every child it forks (GMAssetCompiler, Application Oven)
@@ -394,7 +517,8 @@ class CompileJob:
     def _build_report(self, rc, error=None):
         parsed = parse_log(self._log_path) if os.path.isfile(self._log_path) \
             else ParsedLog(self._log_path, [], [], {}, None, None)
-        artifacts = collect_artifacts(parsed, self._out_dir, self._project_dir)
+        artifacts = collect_artifacts(parsed, self._out_dir, self._project_dir,
+                                      backend=self._backend)
         success = judge_success(parsed, artifact_exists=bool(artifacts.get("game_zip")))
         if error:
             success = False
@@ -446,7 +570,7 @@ def default_work_dir():
 
 
 def compile_async(project_dir, work_dir=None, igor_path=None,
-                  runtime_root=None, igor_interpreter=None):
+                  runtime_root=None, igor_interpreter=None, backend=None):
     """Spawn Igor detached in the background. Returns a CompileJob.
 
     - fresh --temp dir per run (recreated), token written immediately before
@@ -469,12 +593,14 @@ def compile_async(project_dir, work_dir=None, igor_path=None,
             shutil.rmtree(d)
         os.makedirs(d)
 
+    backend = backend or get_backend()
     argv = build_igor_command(project_dir, temp_dir, out_dir,
-                              igor_path=igor_path, runtime_root=runtime_root)
+                              igor_path=igor_path, runtime_root=runtime_root,
+                              backend=backend)
     if igor_interpreter:
         argv = [igor_interpreter] + argv
 
-    write_token(token_dirs(temp_dir))
+    write_token(token_dirs(temp_dir, backend=backend))
 
     log_path = os.path.join(work_dir, "igor.log")
     log_file = open(log_path, "w", encoding="utf-8")
@@ -482,7 +608,7 @@ def compile_async(project_dir, work_dir=None, igor_path=None,
     proc = subprocess.Popen(argv, stdout=log_file, stderr=subprocess.STDOUT,
                             start_new_session=True)
     return CompileJob(proc, log_path, log_file, project_dir, out_dir,
-                      started_at)
+                      started_at, backend=backend)
 
 
 def compile(project_dir, work_dir=None, timeout=900, **kw):
