@@ -39,7 +39,7 @@ MAC_OPTIONS = {
     "option_mac_icon_png": "${base_options_dir}/mac/icons/1024.png",
     "option_mac_installer_background_png":
         "${base_options_dir}/mac/splash/installer_background.png",
-    "option_mac_interpolate_pixels": True,
+    "option_mac_interpolate_pixels": False,
     "option_mac_menu_dock": False,
     "option_mac_min_version": "10.10",
     "option_mac_output_dir": "~/gamemakerstudio2",

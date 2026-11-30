@@ -26,7 +26,7 @@ LINUX_OPTIONS = {
     "option_linux_enable_steam": False,
     "option_linux_homepage": "",
     "option_linux_icon": "${base_options_dir}/linux/icons/64.png",
-    "option_linux_interpolate_pixels": True,
+    "option_linux_interpolate_pixels": False,
     "option_linux_long_desc": "",
     "option_linux_maintainer_email": "",
     "option_linux_resize_window": False,

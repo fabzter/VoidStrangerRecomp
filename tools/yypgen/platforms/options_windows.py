@@ -35,7 +35,7 @@ WINDOWS_OPTIONS = {
         "${base_options_dir}/windows/installer/finished.bmp",
     "option_windows_installer_header":
         "${base_options_dir}/windows/installer/header.bmp",
-    "option_windows_interpolate_pixels": True,
+    "option_windows_interpolate_pixels": False,
     "option_windows_license":
         "${base_options_dir}/windows/installer/license.txt",
     "option_windows_nsis_file":
