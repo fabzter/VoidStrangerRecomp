@@ -37,6 +37,7 @@ OUTROOT="$REPO/out/verify"
 SUITE="$REPO/tools/verify/playback_suite.json"
 SKIP_SMOKE=0
 SKIP_PLAYBACK=0
+SKIP_CHAIN=0
 ORACLE=0
 STAMP="$(date +%Y%m%d-%H%M%S)"
 
@@ -51,6 +52,8 @@ options:
   --out DIR         artifact root (default: out/verify)
   --skip-smoke      skip the 661-room gmrunner smoke tour (fast iteration)
   --skip-playback   skip the butterscotch playback comparison
+  --skip-chain      skip the multi-boot demon-court chain verification
+                    (runs inside the playback comparison stage, phase 1.5)
   --oracle          also run the non-blocking informational official-runner
                     oracle boot (opens a game window briefly)
   -h, --help        this help
@@ -68,6 +71,7 @@ while [ $# -gt 0 ]; do
         --out) OUTROOT="$2"; shift 2 ;;
         --skip-smoke) SKIP_SMOKE=1; shift ;;
         --skip-playback) SKIP_PLAYBACK=1; shift ;;
+        --skip-chain) SKIP_CHAIN=1; shift ;;
         --oracle) ORACLE=1; shift ;;
         -h|--help) usage; exit 0 ;;
         *) echo "error: unknown option $1" >&2; usage >&2; exit 2 ;;
@@ -286,11 +290,16 @@ if [ "$SKIP_PLAYBACK" = 0 ]; then
     stage_log "stage 2/3: butterscotch playback comparison original-vs-rebuilt"
     T0=$(date +%s)
     set +e
+    CHAIN_ARGS=""
+    if [ "$SKIP_CHAIN" = 1 ]; then
+        CHAIN_ARGS="--skip-chain"
+    fi
     python3 "$REPO/tools/verify/playback_diff.py" \
         --original "$(dirname "$DONOR")" \
         --rebuilt "$OUT/rebuilt" \
         --suite "$SUITE" \
         --out "$OUT/playback" \
+        $CHAIN_ARGS \
         > "$OUT/playback-console.log" 2>&1
     PB_RC=$?
     set -e
@@ -303,6 +312,31 @@ if [ "$SKIP_PLAYBACK" = 0 ]; then
         VERDICT=FAIL
         SUMMARY="${SUMMARY}PLAYBACK DIVERGENCE — see $OUT/playback/playback-diff-result.json
 "
+    fi
+    # --- additive chain stage report (phase 1.5 WS1): the multi-boot demon-court
+    # chain runs INSIDE playback_diff (additive stage after the single-run
+    # comparison). The verdict is already folded into PB_RC; this block only
+    # surfaces the per-boot evidence into the gate log. A failure here is never
+    # silent: playback-diff-result.json chain_stage.boots records each boot.
+    if [ "$SKIP_CHAIN" = 0 ]; then
+        stage_log "  multi-boot chain stage (demon-court):"
+        python3 - "$OUT/playback/playback-diff-result.json" <<'CHAINEOF' 2>/dev/null | while IFS= read -r line; do stage_log "    $line"; done
+import json, sys
+try:
+    r = json.load(open(sys.argv[1]))
+except Exception:
+    print("chain results unreadable (see playback-console.log)")
+    raise SystemExit
+cs = r.get("chain_stage")
+if cs is None:
+    print("INACTIVE or harness error — see failures in playback-diff-result.json")
+else:
+    for b in cs.get("boots", []):
+        print(f"{b['boot']}: transitions={b.get('transitions','?')} dump={b.get('dump','?')} save={b.get('save','n/a')} counters={b.get('counters',{})}")
+    print(f"elapsed {cs.get('elapsed_seconds','?')}s")
+CHAINEOF
+    else
+        stage_log "  multi-boot chain stage SKIPPED (--skip-chain)"
     fi
 else
     stage_log "stage 2/3: playback comparison SKIPPED (--skip-playback)"

@@ -1,0 +1,92 @@
+{
+  "_meta": {
+    "generated_by": "hand-authored 2026-11-30 (WS1 phase 1.5); empirical basis out/phase1-probes/pc2 + out/phase15-probes/p1",
+    "description": "Demon-court multi-boot chain: 4 sequential butterscotch boots per side sharing ONE save folder. Boots 0-2 each die in rm_0019's pit and quit while the player is in falling/nocontrol state \u2014 exit_game (obj_inventory Other_3 game-end handler) increments ds_player_info[4,2] by exactly 1 per such quit (tree/gml/gml_GlobalScript_exit_game.gml lines 24-28), persisting via scr_savegame. Boot 3 reloads rm_0019 with [4,2]==3 > 2 and voider==false, so obj_player Other_4's accusation ladder fires accusation 0: obj_demoncourt + obj_darkwall spawn, the baal/cifer/zero conductor runs, deterministic Z-mash advances the dialogue, and an innocent judgment (answer 2) resolves the court \u2014 room_restart with [4,3]==1. The full demon-court system is behaviorally covered end-to-end.",
+    "counter_math": "accusation 0 requires ds_player_info[4,2] > 2 AND [4,3]==0 AND voider==false AND collect_endless==0 (obj_player_Other_4 first ladder branch \u2014 the strictest and cheapest). Increment source is ONLY exit_game: +1 when quitting while player state is dying/falling/nocontrol/hit (or attacking a live boulder). FRESH boots save voider=false because the continue path (gameover/orange alarms) never runs \u2014 obj_gameover never spawns: it would set limbo=true and save it, poisoning the reload (obj_player Other_4 limbo branch). Death state reached ~frame 260-350; quit must land after death but before obj_gameover spawn (~frame 460+ per pc2 evidence). Exit frame 450 verified empirically: state nocontrol (16) at quit, [4,2] 0->1->2->3 across boots, limbo stays 0. boots required = 3 death-quits + 1 trigger = 4.",
+    "verdict_note": "judgment inputs select answer 2 (innocent, scr_justice(7)) \u2014 chosen over guilty (scr_justice(8)) arbitrarily; both are 3-line epilogues feeding the same Alarm_5/6/7 conductor tail. accusation==0 does NOT reset [4,2] (unlike accusations 1-5), it sets [4,3]=1 in demoncourt Alarm_7 \u2014 reflected in expectations.",
+    "key_codes": {
+      "Z": 90,
+      "ENTER": 13,
+      "RIGHT": 39,
+      "DOWN": 40,
+      "PAGEUP": 33
+    }
+  },
+  "seed": 1337,
+  "boots": [
+    {
+      "name": "boot0-newgame-death",
+      "inputs": "tools/verify/chainboot-inputs.json#boot0",
+      "exit_frame": 450,
+      "dump_frame": 449,
+      "expect": {
+        "player_info_cells": {
+          "4,2": 1,
+          "12,0": 0,
+          "12,2": 0
+        },
+        "room_cell": "rm_0019",
+        "note": "fresh boot: PGUP cascade reaches rm_0019 ~frame 30 (pc2-verified); walk inputs start at frame 150 (player-enter settle ~entry+80); death walk is the reload-verified one. limbo[12,0] must stay 0 \u2014 obj_gameover never spawns."
+      }
+    },
+    {
+      "name": "boot1-reload-death",
+      "inputs": "tools/verify/chainboot-inputs.json#deathboot",
+      "exit_frame": 450,
+      "dump_frame": 449,
+      "expect": {
+        "player_info_cells": {
+          "4,2": 2,
+          "12,0": 0,
+          "12,2": 0
+        },
+        "room_cell": "rm_0019",
+        "note": "scr_loadgame in obj_init Create room_goto()s straight into rm_0019 \u2014 title/menu never renders. player respawns at (120,104); empirically verified identical walk kills identically (out/phase15-probes/p1: [4,2] 1->2)."
+      }
+    },
+    {
+      "name": "boot2-reload-death",
+      "inputs": "tools/verify/chainboot-inputs.json#deathboot",
+      "exit_frame": 450,
+      "dump_frame": 449,
+      "expect": {
+        "player_info_cells": {
+          "4,2": 3,
+          "12,0": 0,
+          "12,2": 0
+        },
+        "room_cell": "rm_0019",
+        "note": "third death-quit crosses the accusation-0 threshold: [4,2]==3 > 2. The accusation does not fire in THIS boot because obj_player's Other_4 ladder already ran at room start with [4,2]==2."
+      }
+    },
+    {
+      "name": "boot3-court",
+      "inputs": "tools/verify/chaincourt-inputs.json",
+      "exit_frame": 6000,
+      "dump_frame": 5999,
+      "expect": {
+        "room_cell": "rm_0019",
+        "note": "trigger + full court + innocent judgment + resolution. Verified empirically on original (out/phase15-probes/p1/boot3tail): accusation ladder fires at room start (obj_demoncourt accusation 0, obj_darkwall, global.pause=1, player nocontrol); conductor beats: spot_on, zero/cifer/baal bstate.arrive+perform (enum-analysis 6.2), talk_count 0->7 dialogue (scrScript 500-602) with obj_zerojustice_titledrop at talk_count==4; judgment control at ~frame 4110-4150; answer 2 + confirm -> judgment=2 epilogue; Alarm_5 mass bstate.leavestart, Alarm_7 room_restart + [4,3]=1; by frame 5999 court fully consumed (all court objects absent), player state free (0), pause 0. JUSTICE PIN: scr_justice(7)=+56 is added ONLY on answer 2 (innocent); baseline 0 across boots 0-2 makes [21,1]==56 proof-positive the innocent branch was selected, and [4,3]==1 proof the Alarm_7 judged-flag fired.",
+        "final_dump_expectations": {
+          "absent_objects": [
+            "obj_demoncourt",
+            "obj_darkwall",
+            "obj_baal",
+            "obj_cifer",
+            "obj_zero",
+            "obj_textbox"
+          ],
+          "present_objects": [
+            "obj_player"
+          ],
+          "player_state": 0,
+          "global_pause": 0
+        },
+        "player_info_cells": {
+          "21,1": 56,
+          "4,3": 1
+        }
+      }
+    }
+  ]
+}
