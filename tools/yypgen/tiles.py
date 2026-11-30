@@ -742,6 +742,16 @@ def inject(project_dir, report, tree_dir=None):
         os.makedirs(ts_out, exist_ok=True)
         _write_json(os.path.join(ts_out, name + ".yy"),
                     build_tileset_yy(meta, sprite_name))
+        # output_tileset.png — the compile-time tile texture source. The asset
+        # compiler reads ONLY this file for the BGND texture binding
+        # (GMAssetCompiler SetFromResource: BitmapFileName = GetTilesetPath()
+        # which is the literal "output_tileset.png" resolved inside the tileset
+        # directory; missing file => tpagOffset 0 => tile layers draw nothing).
+        # Layout is the border-INCLUSIVE padded sheet (pitch tileW+2*border per
+        # axis, edge pixels duplicated into the border — identical to the
+        # original compiled texture regions, which is exactly what the tree
+        # extraction sheet already is, proven byte-exact vs the donor atlas).
+        shutil.copyfile(png, os.path.join(ts_out, "output_tileset.png"))
         created += 1
     report["tilesets_created"] = created
 
