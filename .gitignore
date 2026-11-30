@@ -24,3 +24,7 @@ spikes
 
 # python bytecode
 __pycache__/
+
+# agent/session working state
+.omp/
+.superpowers/
