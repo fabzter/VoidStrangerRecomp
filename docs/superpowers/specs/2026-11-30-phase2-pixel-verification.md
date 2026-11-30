@@ -49,17 +49,23 @@ blend modes, draw-order regressions.
    separate screencapture-based design with much larger tolerance — explicit
    future option, not this phase.
 
-## Open questions to resolve at execution start
+## Open questions — status
 
-- Does butterscotch render at all in headless CI-ish contexts (it ran so far —
-  does playback produce real GL frames or is rendering skipped)? THE pivotal
-  unknown: if the fork never rasterizes during playback, capture design changes
-  fundamentally. First spike answers this.
+- ~~Does butterscotch render during playback?~~ RESOLVED 2026-11-30 (read-only
+  source verification): YES — loop.c:894 explicitly "headless mode keeps
+  rendering active (hidden window + normal renderer)"; playback runs the full
+  draw path (Runner_drawPre/Views/Post/GUI, loop.c:1368-1384). gl_renderer.c
+  has exactly one glReadPixels already. Frame pacing is fixed-step
+  (targetFrameTime = 1s/(gameSpeed×speed), sleepUntil — loop.c:1506-1508) —
+  deterministic frame indexing is guaranteed.
+- Capture design therefore: hook the end-of-frame point after Runner_drawGUI
+  inside the fork, glReadPixels the framebuffer at pinned frames, write PNGs.
+  The existing single glReadPixels usage is the precedent for format handling.
 - Shader coverage: which of the 7 shaders are actually exercised by suite
   content? May motivate adding a shader-heavy room to the suite (P1 amendment).
-- Diff corpus storage: pinned baseline PNGs are binary artifacts — store in
-  out/ (gitignored) or a committed small corpus? Decision: gitignored out/
-  with content-hash manifest committed; regenerate-on-demand.
+  UNRESOLVED — execution-time investigation.
+- Diff corpus storage: pinned baseline PNGs — DECIDED: gitignored out/ with
+  content-hash manifest committed; regenerate-on-demand.
 
 ## Execution outline (when P1 lands)
 
