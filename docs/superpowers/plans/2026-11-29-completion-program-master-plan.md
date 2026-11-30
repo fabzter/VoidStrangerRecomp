@@ -105,6 +105,14 @@ differential + ide_diff on the refactored pipeline; first build carrying the
 donor-extracted real game icon). P5 is now purely host-access-gated; the seven
 probe-required unknowns are enumerated in docs/yypgen.md.
 
+**2026-11-30 — P2 COMPLETE**: pixel verification operational + tamper-proven.
+Rasterization bit-deterministic (zero self-noise across 8.7M pixels); 13 pinned
+capture frames compare byte-identical on correct rebuilds; atlas-corruption
+tamper invisible to every behavioral stage fires the pixel stage surgically.
+Custom shaders are IN scope (butterscotch implements them end-to-end) — the
+documented residual blind spot is shared-harness renderer bugs, inherent to
+single-oracle design.
+
 **2026-11-30 — P1 COMPLETE**: differential PASS + ide_diff playback PASS +
 audio PASS_WITH_WAIVERS on the fixed-generation compile. Coverage depth
 milestone achieved.
