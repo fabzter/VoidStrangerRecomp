@@ -1,0 +1,118 @@
+# VoidStrangerRecomp Completion Program — Master Plan
+
+Date: 2026-11-29. Status: APPROVED (approach ratified by owner in conversation;
+phase order + asset-level audio methodology confirmed).
+
+## Intent
+
+Take the project from "macOS recompilation proven behaviorally identical" to
+"finished": verification depth across the whole game and all output dimensions,
+plus multiplatform build readiness so that future cross-platform verification is
+a weekend, not a project.
+
+## Global constraints (verbatim, binding on all phases)
+
+1. **No copyrighted content in the repo** — original/, decompiled/, tree/, spikes/,
+   out/, yyp/ stay gitignored forever. Tools and docs only.
+2. **tree/ is the source of truth** — both rebuild paths (donor+patch data.win,
+   yypgen IDE compile) consume it; neither compiler is the truth.
+3. **Verification compares behavior, not vibes** — every claim needs a gate with a
+   PASS/FAIL exit code, artifacts preserved under out/, and a documented schema.
+4. **Fidelity preservation** — a verification addition must never require game-logic
+   changes in tree/. Instrumentation is harness-side or temporary-and-reverted.
+5. **Empirical window discipline** (from F3): every new input-suite window is
+   empirically proven against original/data.win before finalizing — state
+   transitions observed, not assumed.
+6. Commits under faboster@gmail.com, plain git path-scoped commits (eval commit
+   namespace broken in this repo). Compiles always backgrounded with absolute
+   --work paths.
+
+## Phase overview
+
+| Phase | Name | Milestone (testable gate) | De-risks |
+|---|---|---|---|
+| 1 | Coverage depth | differential + ide_diff PASS with suite exercising mid/late-game mechanics: boss encounters, late items, endings, cutscenes, shop/NPC systems — target ≥2× frame count, ≥5 new mechanic families | Late-game regressions currently invisible |
+| 2 | Pixel verification | ide_diff additionally compares rendered frames: perceptual-diff harness in butterscotch with documented tolerance, baseline corpus pinned, tamper test proven | Metal/DX shader differences, texture layout, blend modes — invisible to state diff |
+| 3 | Audio verification | asset-level audio gate PASS: every sound asset's source bytes traced through both rebuild paths; uncompressed-repack regression fixed or documented with hard numbers | Sound silently wrong/missing in artifact; 1.2GB memory/disk regression |
+| 4 | Multiplatform readiness | yypgen generation platform-clean: options_{windows,linux}.yy generated correctly, macOS assumptions isolated behind platform layer, cross-compile architecture documented, validation tests prove .yyp well-formedness per platform without needing the hosts | Future ports blocked on generation hygiene |
+| 5 | Multiplatform verification | [FUTURE — requires Windows/Linux hosts or VMs] compile+verify on ≥1 non-macOS target | Actual portability |
+
+## Dependency graph
+
+```
+P1 coverage ──┐
+              ├─> P2 pixel (needs deep coverage to render-verify meaningful content)
+P1 ──────────>│
+              └─> P3 audio (independent of P2, parallelizable)
+P4 readiness ── independent, parallelizable with everything
+P5 ────────── requires P4 + hardware
+```
+
+P1 first (methodology proven in F3, cheapest, feeds P2). P4 can start in parallel
+at any time — disjoint file ownership (yypgen generation vs verify harness).
+
+## Phase 1 — coverage depth: scope notes
+
+Methodology is proven (F3): author input windows empirically, verify each against
+original/data.win before finalizing, extend generate_playback_suite.py (canonical
+source), regenerate playback_suite.json, run both gates.
+
+Open questions to settle in the phase spec:
+- Which late-game systems exist? (needs decompiled-GML recon: endings, bosses,
+  shops, key items, secret rooms — a coverage inventory document first)
+- Frame budget growth vs gate runtime (currently 7101 frames / ~12s playback —
+  plenty of headroom; parallel playback already implemented)
+- Multi-suite architecture: single long timeline vs multiple independent runs —
+  playback_diff currently drives one suite; extending to N runs may precede content
+
+## Phase 2 — pixel verification: scope notes
+
+Butterscotch harness extension: render-frame capture at pinned frames, write PNGs,
+perceptual compare (not byte compare — GPU nondeterminism exists even same-machine).
+Open questions: capture mechanism inside butterscotch (readback after present?),
+tolerance calibration, Metal-vs-software rendering equivalence on the harness,
+which frames to pin (derived from P1 coverage inventory).
+
+## Phase 3 — audio verification: scope notes
+
+Asset-level methodology (ratified): prove every sound asset's source bytes flow
+through rebuild chains correctly. Byte-compare inputs vs extraction, structural
+metadata compare, audiogroup membership + ordering compare. Then fix or document
+the uncompressed-repack regression with hard numbers (decode AGRP format enough to
+repack compressed, or document why not). Runtime playback decode explicitly OUT of
+scope unless asset-level proves insufficient.
+
+## Phase 4 — multiplatform readiness: scope notes
+
+Audit: grep generation for macOS-specific assumptions (options_mac.yy hardcoding,
+ad-hoc signing, .app packaging, path assumptions). Produce options_windows.yy /
+options_linux.yy generation. Split build_app.py stages behind a platform layer so
+compile+package are macOS-only but generation is platform-agnostic. Validation:
+tests prove generated .yyp well-formedness for each platform target (schema-level,
+no host needed). Document future compile-host requirements (Igor on Windows/Linux,
+runtime availability, what changes).
+
+## Phase 5 — multiplatform verification: future
+
+Gated on hardware/VM access. Phase 4 makes this: install GM IDE + runtime on host,
+clone repo, copy original/, run build_app with platform flag, run bootcheck +
+playback gates. Write the runbook in P4; execute when hardware exists.
+
+## Risk register (priority order)
+
+1. Late-game content requires scripted puzzle-solving inputs that are
+   combinatorially hard to author blindly — mitigated by PGUP-skip hybrid design
+   (skip to target floor, then real input) and the empirically-verified methodology
+2. Pixel comparison tolerance calibration may be genuinely hard (GPU nondeterminism)
+   — spike early in P2 before committing to the harness design
+3. AGRP compressed format may be undocumented — P3 has a documented-fallback escape
+4. Windows/Linux GameMaker licensing/IDE availability unknowns — P4 documents,
+   P5 absorbs
+
+## Execution conventions
+
+- Each phase: spec → settle questions one at a time → subplan → subagent-driven
+  execution with per-task verification + scoped re-reviews (the discipline that
+  worked through phase3-yyp).
+- Progress ledger per phase in .superpowers/sdd/<date>-<phase>/progress.md.
+- This document updates as phases settle; amendments recorded with rationale.
