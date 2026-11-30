@@ -105,6 +105,14 @@ differential + ide_diff on the refactored pipeline; first build carrying the
 donor-extracted real game icon). P5 is now purely host-access-gated; the seven
 probe-required unknowns are enumerated in docs/yypgen.md.
 
+**2026-11-30 late — P1 content complete, differential gate PASS** on the
+extended suite (exit frame 12345 vs 7101): nun dialogue, glass hazards, nm
+enemies, memories album, dream-III battle with damage verified, death tail
+relocated before battle (voider-makes-falls-non-lethal discovery). Two
+harness-weather fixes landed at source: atomic unified logging in the fork
+(stdout/stderr fusion was fusing transition lines) and delta_time wall-clock
+scoping in dump normalization. P2 pixel verification unblocked.
+
 **2026-11-30 — P3 COMPLETE**: 325/325 sound assets byte-verified on all three
 paths. The uncompressed-repack regression is FIXED at generation time
 (sounds.py donor-authored config injection): music .dat 1264MB→167MB
