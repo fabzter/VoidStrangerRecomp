@@ -67,6 +67,11 @@ the IDE compile.
 - **UTMT CLI v0.9.2.0** at `~/tools/utmt-cli/` — used for extraction and the
   donor+patch rebuild path (details in `tools/README.md`).
 - **.NET 10** for `vstool`, python 3 for everything else.
+- **The verification harness**: `spikes/butterscotch-vs` is the fork at
+  [fabzter/butterscotch-voidstranger-harness](https://github.com/fabzter/butterscotch-voidstranger-harness)
+  (branch `vs-harness`) — Butterscotch with the fixes and headless-verification
+  instrumentation this pipeline depends on. Clone it into `spikes/butterscotch-vs`
+  and build per `docs/verification-loop.md`.
 - An arm64 Mac. Windows/Linux users: the tree and the verification gate are
   platform-independent, but the IDE-compile stage targets macOS.
 
