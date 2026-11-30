@@ -105,6 +105,15 @@ differential + ide_diff on the refactored pipeline; first build carrying the
 donor-extracted real game icon). P5 is now purely host-access-gated; the seven
 probe-required unknowns are enumerated in docs/yypgen.md.
 
+**2026-11-30 — PROGRAM COMPLETE**: deathwrite chain restored death-triggered
+scr_savegame coverage (terminal death in rm_0019, obj_gameover sustained,
+mid-run save proven temporally, limbo continue-path differentially verified).
+Final gates: differential PASS 185s + ide_diff PASS 56s, both chains green,
+13/13 pixel frames byte-identical. All executable scope done; P5 hardware
+verification explicitly out of scope per owner. Findings exported to the
+gamemaker-datawin-decompile-pipeline skill (§6d defects, §10 methodology) +
+docs/yypgen.md case file + docs/verification-loop.md methodology.
+
 **2026-11-30 — P1.5 COMPLETE + generation-pipeline bug sweep**: demon-court
 verified end-to-end via multi-boot chaining; equipment items (memory/wings/
 sword) verified in-suite; structural save masking replaces hex anchoring.
