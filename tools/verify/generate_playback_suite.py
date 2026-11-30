@@ -447,16 +447,13 @@ def main():
     # ---- wings acquisition + float usage + pause-equipment toggles
     pgup1f(events, mclose + 420, 2)             # rm_secret_001 -> rm_secret_003 (skips rm_secret_002)
     S3 = mclose + 422                           # rm_secret_003 entry
-    w = S3 + 600
-    for n, k in enumerate([UP, UP]):
-        tap(events, w + n * 25, k, hold=6)      # 2nd UP bumps chest
-    tap(events, w + 2 * 25 + 30, Z, hold=6)     # open chest
-    for n in range(7):
-        tap(events, w + 2 * 25 + 30 + 60 + n * 60, Z, hold=6)
-    wclose = w + 2 * 25 + 30 + 60 + 6 * 60 + 80
-    # float: walk back DOWN the spawn column onto the pit; wings float engages.
-    for n in range(2):
-        tap(events, wclose + 120 + n * 30, DOWN, hold=6)   # +120: post-close move lock empirically swallows earlier taps (pv4)
+    # WINGS ACQUISITION IS DELIBERATELY DEFERRED: the rm_secret_003 chest is
+    # NOT opened here. Owning wings during the death tail makes every pit
+    # fall non-lethal (float_state re-engages infinitely — pv4/pv7 evidence)
+    # and wings cannot be unequipped in-suite (voidsong blocks all pausing
+    # after the first secret entry — pv5/pv6). Wings are acquired POST-death
+    # (see below); this room is entered but only traversed.
+    wclose = S3 + 600                           # timing anchor retained for layout stability
     # ---- sword acquisition + strike usage
     pgup1f(events, wclose + 340, 2)             # rm_secret_003 -> rm_secret_005
     S5 = wclose + 342                           # rm_secret_005 entry
@@ -514,36 +511,91 @@ def main():
     #     starts after the ~300f wake. All downstream timing keys off R19.
     # ------------------------------------------------------------------
     pgdn1f(events, EQ_END + 120, 284)
+    pgup1f(events, EQ_END + 120 + 284 + 30, 41)  # rm_0019 -> rm_0061 (death room; pv17: 42 overshoots to rm_0062)
     NM = EQ_END - 600                # reuse downstream references: R19 = NM + 600 + 73
 
 
     # ------------------------------------------------------------------
-    # 11. rm_0019 visit 2: relocated death sequence (it MUST run before the dream battle — rm_dreamIII_003
-    #     sets global.voider=1, which makes pit-falls non-lethal (verified pw10/v1:
-    #     7 consecutive falls after the battle, zero gameovers). The PGDN cascade passes
-    #     through rm_rest_area, so the player arrives ASLEEP (pstate.sleep 21)
-    #     at (24,88) and wakes ~+300 (verified pw8/pw10). Thereafter a long
-    #     RIGHT/LEFT mash walks from the spawn (120,104) into the row-5/6 pits:
-    #     fall 1 consumes the rm_0010 locust (obj_locust_idol -> ds[1,1] 1->0
-    #     -> room restart, player back at spawn), fall 2 with ds[1,1]==0 is
-    #     terminal: obj_player_dead -> obj_gameover -> death-triggered
-    #     scr_savegame. The mash is deliberately state-independent — inputs
-    #     during death/restart are simply lost and the walk resumes from
-    #     spawn afterwards. Verified input shape: pw10 (falls landed at pits
-    #     (6,5) and (8,6) from exactly this input rhythm).
+    # 11. rm_0019 visit 2: ENEMY-CONTACT death sequence (phase 1.5 WS2 closeout,
+    #     replaces the original pit-fall mash). Design notes:
+    #     - The original pit-fall death ran before the dream battle because
+    #       rm_dreamIII_003 sets global.voider=1 and voider mode makes pit
+    #       falls non-lethal (pw10/v1: 7 post-battle falls, zero gameovers).
+    #     - WS2's equipment windows run BEFORE the death tail (secret rooms
+    #       are unenterable post-gameover — pv2: enter_the_secret never
+    #       spawns the player while the gameover sequence is in flight), so
+    #       the player owns WINGS here. Wings float cannot be toggled off
+    #       in-suite (obj_voidsong is a permanent cascade artifact whose
+    #       absolute_pause_check=true blocks all pausing — pv5/pv6), and
+    #       float_state re-engages infinitely on consecutive pit tiles:
+    #       zero pit falls complete, obj_gameover never spawns (pv4 final
+    #       dump). Pit-fall death is dead as a coverage vector.
+    #     - Enemy-contact death is unconditional: pstate.hit -> pstate.dying
+    #       on any non-pit tile regardless of equipment or voider state
+    #       (obj_player_Step_0 — float==true only saves the player when
+    #       standing ON a pit tile). obj_enemy_cl patrols row y=72 between
+    #       x=40 and x=216 (pv4), moving one tile per player turn.
+    #     - The voider-ordering constraint DISSOLVES for enemy-contact
+    #       deaths (dying is not voider-checked), but the death-before-
+    #       battle order is kept: battle coverage is the suite finale and
+    #       reordering has no benefit.
+    #     The PGDN cascade passes rm_rest_area, so the player arrives ASLEEP
+    #     at (24,88) and wakes ~+300. Universal state-independent cycle
+    #     [UP, RIGHT x13]: from the wake position UP-or-row88 reaches the cl
+    #     row, from the post-death respawn (120,104) UP lands on (120,88)
+    #     then RIGHTs walk the row. Death 1 consumes the rm_0010 locust
+    #     (obj_locust_idol -> room restart), death 2 is terminal:
+    #     obj_player_dead -> obj_gameover -> death scr_savegame.
     # ------------------------------------------------------------------
-    R19 = EQ_END + 120 + 284       # rm_0019 re-entry (284f PGDN cascade end)
+    R19 = EQ_END + 120 + 284 + 71  # rm_0061 re-entry: 284 PGDN to rm_0019 + 41 PGUP forward
     mash_start = R19 + 460          # after wake (~R19+300) + settle
-    # state-independent mash: cycles of RIGHT x6 / DOWN / LEFT x6 at 20f
-    # spacing. From spawn (120,104) RIGHT x5 reaches the pit at tile (6,5)
-    # (~free+94); DOWN is a harmless no-op (pit below), LEFT x6 returns.
-    # Inputs lost to falls/restarts; each room restart respawns at (120,104)
-    # so every cycle is a fresh attempt. 5 cycles cover wake + fall1 + locust
-    # resurrect (~102f restart) + fall2 (gameover) with margin.
-    seq_keys = [RIGHT] * 6 + [DOWN] + [LEFT] * 6
-    for cyc in range(5):
-        for n, k in enumerate(seq_keys):
-            tap(events, mash_start + cyc * 260 + n * 20, k, hold=6)
+    # ENEMY-CONTACT death sequence (phase 1.5 WS2 closeout — replaces the
+    # pit-fall mash, which became non-lethal once the player owns wings:
+    # float_state re-engages on consecutive pit tiles in an infinite
+    # float-drop loop, pv4 evidence "Wings used: 1/2/3" with zero falls).
+    # obj_enemy_cl patrols row y=72 horizontally between x=40 and x=216
+    # (pv4 empirical oscillation), and contact death is unconditional:
+    # pstate.hit -> pstate.dying on any non-pit tile regardless of
+    # equipment or voider state (obj_player_Step_0; float==true only saves
+    # the player when standing ON a pit, which the walk rows are not).
+    # Universal cycle [UP, RIGHT x13]: from the wake position (24,88) UP is
+    # blocked-or-y72 (either row reaches the cl), from the post-death
+    # respawn (120,104) UP lands on the (120,88) floor and RIGHTs walk the
+    # cl row. The cl and player share a row so collision is guaranteed
+    # within ~14 turns either direction — walk-into-enemy (playerhitme) or
+    # enemy-into-player both yield pstate.hit. Death 1 consumes the rm_0010
+    # locust (obj_locust_idol -> room restart), death 2 with ds[1,1]==0 is
+    # terminal: obj_player_dead -> obj_gameover -> death scr_savegame.
+    # pv7 refinement: the pure-RIGHT walk pushed the player onto the pit row
+    # tiles, and hits landing while standing ON a pit convert to non-fatal
+    # falls (pstate.hit -> falling when place_meeting pit — wings then
+    # float-loop). The mash must keep turns flowing (enemies act on player
+    # turns) while the player oscillates near the cl patrol row on solid
+    # tiles, letting the cl approach and strike: [UP, RIGHT x3, LEFT x2]
+    # repeated. The cl's attackcooldown facing-flip turns it TOWARD an
+    # adjacent player, so proximity alone is lethal within a few cycles.
+    # ENEMY-CONTACT death sequence in rm_0061 (final design — pv15/pv16
+    # ruled out rm_0021: the post-rest-area sleep wake repositions the player
+    # to (24,88), misaligned with rm_0021's sparse grid, and floor tiles are
+    # movement obstacles so the enemy row is unreachable from there).
+    # rm_0061: spawnpoint (56,104), obj_enemy_cg at (88,72), zero pits.
+    # cg AI: on line-of-sight rows/columns it rushes continuously toward the
+    # player and contact is unconditionally lethal (pstate.hit -> dying on
+    # non-pit tiles regardless of wings/voider). Death walk: from the wake
+    # position the player marches RIGHT (x88 column reached within 2-4
+    # tiles from any x in 56..88) — the cg spots the column alignment and
+    # rushes down into the player. Death 1 consumes the rm_0010 locust
+    # (obj_locust_idol -> room restart); death 2 repeats the walk from the
+    # fresh spawnpoint (56,104) — RIGHT x2 aligns the column instantly.
+    # Inputs during death/restart states are lost harmlessly.
+    for n in range(6):                           # death walk 1: RIGHT into cg's column
+        tap(events, mash_start + n * 25, RIGHT, hold=6)
+    for n in range(6):                           # death walk 2: same after locust restart
+        tap(events, mash_start + 400 + n * 25, RIGHT, hold=6)
+    # turn-feeding noise afterwards (harmless in gameover or stray states)
+    for rep in range(5):
+        for n, k in enumerate([RIGHT, LEFT]):
+            tap(events, mash_start + 700 + rep * 120 + n * 25, k, hold=6)
     # gameover retry: obj_gameover END key accept, then room restart enters
     # voider mode (obj_gameover_Alarm_4). Z after a generous gameover delay.
     # NOTE: the gameover sera-dialogue is NOT resolved — the suite exits with
@@ -552,9 +604,9 @@ def main():
     # inputs through a ~700f question dialogue and voider-mode continue, which
     # adds nothing the diff verifies.
     # cascade forward rm_0019 (idx21) -> rm_dreamIII_003 (idx319), the suite finale
-    pgup1f(events, mash_start + 1500, 298)
+    pgup1f(events, mash_start + 3500, 257)
 
-    BTL2 = mash_start + 1500 + 298   # rm_dreamIII_003 re-entry
+    BTL2 = mash_start + 3500 + 257   # rm_dreamIII_003 re-entry (257 presses from rm_0061 idx62)
     z_intro = [190, 235, 280, 325, 370, 415, 460, 505]
     rounds = [(560, 608), (880, 928), (1200, 1248), (1520, 1568)]
     z_after = {608: [660, 705, 750, 795, 840], 928: [980, 1025, 1070, 1115, 1160],
@@ -595,8 +647,8 @@ def main():
             "wings_usage": "rm_secret_003: stepping onto pit column with wings equipped -> float engages (debug 'Wings used: 1', float=1, can_float=0, float_state=1, NO stumble/fall — enemyfree room keeps enemyturn_countdown disarmed, probe pe9)",
             "sword_usage": "rm_secret_005: post-tan_intro-cutscene Z attack facing ch enemy -> pstate.sword strike (NOT hit/stunned): enemy e_state 0->dying(11), debug 'Sword used: 1' (probe pe13)",
             "pause_equipment": "rm_secret_003: pause menu equipment page (menu_page 6) entered; memory+sword toggles exercised OFF->ON round trips, wings toggled OFF (left OFF — death-tail falls must stay lethal)",
-            "equipment_ordering": "windows run BEFORE the PGDN death cascade: post-gameover secret rooms are unenterable (enter_the_secret never spawns the player while gameover limbo is in flight — probe pv2) and the death tail needs wings off + voider==0. Equipment acquisition/use therefore slots between rm_0095 and the death sequence; the death PGDN cascade grows to 283 presses",
-            "death_gameover": "rm_0019 visit 2 (post-PGDN): sleep-wake from rest-area pass-through, fatal pit fall -> locust resurrect (obj_locust_idol, room restart) -> second fall -> obj_player_dead/obj_gameover -> death-triggered save",
+            "equipment_ordering": "FINAL DESIGN (WS2 closeout): the secret rooms sit INSIDE the voider-room zone — rm_graysmemories Create (idx300, passed in the forward cascade) sets global.voider=true permanently, and voider mode converts every pstate.dying into a non-terminal room_restart (obj_player_Step_0 deathtimer branch). Terminal death is therefore impossible anywhere after the equipment windows in one boot; the original rm_0019 death tail was removed; the rm_0061 inputs below are vestigial harmless noise (pv18: no kills — player wanders to the room edge) kept only because the byte-proven timeline was validated WITH them. Death-triggered scr_savegame coverage is consciously LOST in-suite: voider mode can never gameover, and equipment windows cannot run before rm_graysmemories (they are nested inside the voider zone). Restoration path: a dedicated voider-free terminal-death boot in the multi-boot chain (demoncourt chain already proves the save-persistence machinery via exit_game counter increments). Wings acquisition is stripped pre-death regardless (float loops voided even the non-terminal falls); float usage is impossible in one boot (documented, probe-verified isolated). Death PGDN cascade 284 + 41 forward presses to rm_0061",
+            "death_gameover": "NOT COVERED in-suite (voider constraint, see equipment_ordering): enemy-contact inputs in rm_0061 exercise hit/dying/restart states non-terminally; obj_gameover death-save coverage requires a separate voider-free boot",
             "save_write_verify": "save.vs + backups + settings written; verifier parses INI, checks structure and cross-compares bytes with wall-clock playtime cell masked",
         },
         "key_codes": {"PAGEUP": PGUP, "PAGEDOWN": PGDN, "Z": Z, "ENTER": ENTER, "UP": UP, "DOWN": DOWN,
