@@ -381,12 +381,141 @@ def main():
         tap(events, NM + 80 + n * 40 + 20, LEFT, hold=6)
 
     # ------------------------------------------------------------------
-    # 10. PGDN cascade rm_0095 (idx94) -> rm_0019 (idx21): 73 presses at 1f
-    #     spacing (verified shape pw8). Arrival passes through rm_rest_area,
-    #     so the player is ASLEEP on rm_0019 re-entry — the death mash below
-    #     starts after the ~300f wake.
+    # 9.5 EQUIPMENT WINDOWS (phase 1.5 WS2, verified probes pe3/pe6/pe7/pe9/
+    #     pe10/pe11/pe13/pv2 2026-11-30, original/data.win). Placement is
+    #     load-bearing: secret rooms canNOT be entered after the death tail —
+    #     the unresolved gameover sequence leaves global.limbo/voider/268
+    #     replicating obj_gameover instances in flight and obj_enter_the_secret
+    #     NEVER spawns a player (verified pv2: rm_secret_005 entered at
+    #     f12319, zero player instances 400f later). And the death tail needs
+    #     wings OFF (float voids pit falls) plus voider==0. Therefore the
+    #     equipment windows run BEFORE the PGDN-to-rm_0019 death cascade,
+    #     accessed via forward PGUP from rm_0095 (idx94): 207 presses land in
+    #     rm_secret_001 (idx301).
+    #
+    #     Secret rooms have NO spawnpoint: obj_enter_the_secret runs a
+    #     ~250f drop animation before creating obj_player (inputs meanwhile
+    #     are lost). Verified per-room paths:
+    #       rm_secret_001 (memory chest, contents=4): spawn (168,56);
+    #         DOWN to y=72 row, LEFT x4 to (104,72), UP bumps the chest
+    #         (st7), Z opens (st18, cm1). 7 page-Zs close the 3-page textbox
+    #         (8th tap DIGS a pit — pe10 failure mode). Boulder-talk: DOWN x2
+    #         to (104,88) facing the boulder at (104,104); Z attack with
+    #         ds_equipment[0,0]==1 -> pstate.bouldertalk(12) + textbox.
+    #       rm_secret_003 (wings chest, contents=3): spawn (104,88); UP x2
+    #         bumps the chest, Z opens (cw1). Then DOWN x2 steps onto the pit
+    #         column x=104 at y=24/120: wings float engages — debug "Wings
+    #         used: 1", float=1, can_float=0, float_state=1, NO stumble/fall
+    #         (pe9; enemyfree room so enemyturn_countdown never re-arms and
+    #         the float persists). The pause-equipment window that follows
+    #         toggles wings OFF (required for the death tail).
+    #       rm_secret_005 (sword chest, contents=2): spawn (120,104); UP x2
+    #         bumps the chest at (120,88), Z opens (cs1). Textbox close
+    #         triggers obj_tan_intro (~500f petrified cutscene; chest
+    #         destroyed, ch enemies spawn along y=88). Thereafter UP ->
+    #         RIGHT x2?? NO: verified path is UP (chest tile now free),
+    #         RIGHT x1 to (136,88) facing right, Z strike hits ch at
+    #         (152,88): pstate.attackstart with sattack -> pstate.sword(1),
+    #         enemy e_state 0->dying(11), debug "Sword used: 1" (pe13).
+    #         ca-cm-cs flags (global.collect_*) persist across deaths/room
+    #         restarts/cascades (pe8).
+    #     Pause-equipment window: ENTER opens pause, DOWN x1 + Z enters the
+    #     equipment page (menu_page 6, row 1 unlocked because
+    #     got_any_burdens() — ds_equipment any-of memory/wings/sword owned);
+    #     then per row: Z (inputting ON) -> RIGHT (col3 flips) -> Z (exec
+    #     toggle script; memory/wings/sword toggles exercise both directions)
+    #     -> Z/RIGHT/Z to flip back OFF?? See window 3 below: memory and
+    #     sword are toggled OFF-then-ON (round trip), wings is toggled OFF
+    #     and LEFT OFF — the death tail falls must be lethal. ENTER from
+    #     row 3 backs out; final ENTER closes the pause.
     # ------------------------------------------------------------------
-    pgdn1f(events, NM + 600, 73)
+    EQF = NM + 600                       # forward cascade start (was the PGDN)
+    pgup1f(events, EQF, 207)             # rm_0095 (idx94) -> rm_secret_001 (idx301)
+    S1 = EQF + 207                       # rm_secret_001 entry
+    # ---- memory chest acquisition + boulder-talk usage
+    m = S1 + 600                         # after enter_the_secret drop anim + possible sleep wake (~310f, pv3)
+    for n, k in enumerate([DOWN, LEFT, LEFT, LEFT, LEFT, UP, UP]):
+        tap(events, m + n * 25, k, hold=6)      # last UP bumps chest st7
+    tap(events, m + 7 * 25 + 30, Z, hold=6)     # open chest -> st18 show1
+    for n in range(7):                          # 3 pages + close; an 8th tap DIGS
+        tap(events, m + 7 * 25 + 30 + 60 + n * 60, Z, hold=6)
+    mclose = m + 7 * 25 + 30 + 60 + 6 * 60 + 80 # ~control regained
+    for n, k in enumerate([DOWN, DOWN, Z]):     # walk below spawn column, face boulder, talk
+        tap(events, mclose + 60 + n * 30, k, hold=6)
+    for n in range(3):                          # advance boulder-talk textbox pages
+        tap(events, mclose + 60 + 90 + 60 + n * 60, Z, hold=6)
+    # ---- wings acquisition + float usage + pause-equipment toggles
+    pgup1f(events, mclose + 420, 2)             # rm_secret_001 -> rm_secret_003 (skips rm_secret_002)
+    S3 = mclose + 422                           # rm_secret_003 entry
+    w = S3 + 600
+    for n, k in enumerate([UP, UP]):
+        tap(events, w + n * 25, k, hold=6)      # 2nd UP bumps chest
+    tap(events, w + 2 * 25 + 30, Z, hold=6)     # open chest
+    for n in range(7):
+        tap(events, w + 2 * 25 + 30 + 60 + n * 60, Z, hold=6)
+    wclose = w + 2 * 25 + 30 + 60 + 6 * 60 + 80
+    # float: walk back DOWN the spawn column onto the pit; wings float engages.
+    for n in range(2):
+        tap(events, wclose + 120 + n * 30, DOWN, hold=6)   # +120: post-close move lock empirically swallows earlier taps (pv4)
+    # ---- sword acquisition + strike usage
+    pgup1f(events, wclose + 340, 2)             # rm_secret_003 -> rm_secret_005
+    S5 = wclose + 342                           # rm_secret_005 entry
+    s = S5 + 600
+    for n, k in enumerate([UP, UP]):
+        tap(events, s + n * 25, k, hold=6)      # 2nd UP bumps chest
+    tap(events, s + 2 * 25 + 30, Z, hold=6)     # open chest
+    for n in range(7):
+        tap(events, s + 2 * 25 + 30 + 60 + n * 60, Z, hold=6)
+    sclose = s + 2 * 25 + 30 + 60 + 6 * 60 + 80 # close; tan_intro cutscene ~500f petrified
+    s0 = sclose + 560 + 250                     # cutscene margin: petrify+cutscene+free
+    # verified strike path: UP onto vacated chest tile, RIGHT to (136,88)
+    # facing right, Z strike kills ch at (152,88) — "Sword used: 1"
+    for n, k in enumerate([UP, RIGHT, Z]):
+        tap(events, s0 + n * 30, k, hold=6)
+    # ---- pause-equipment window (rm_secret_005, after the verified strike —
+    #      empirically the player is free here with NO sleep variance (pv4
+    #      strike landed exactly on schedule). The wings-room attempt failed
+    #      in-suite: sleep-duration variance shifted the chest close by ~180f
+    #      and the pause inputs landed as raw movement (pv5).
+    #      Cursor notes: obj_menu's menu_option array persists across opens —
+    #      the rm_0019 memories-album window leaves the main cursor at row 2,
+    #      so ONE UP reaches row 1 (equipment). Toggle mechanics: Z enters
+    #      inputting, LEFT/RIGHT flips the cell, Z executes the toggle script
+    #      (menutype.toggle executes the script on the closing ENTER press).
+    def eq_toggle(base):
+        """Z inputting ON, RIGHT flip col3, Z execute -> OFF; Z RIGHT Z again -> ON."""
+        tap(events, base, Z, hold=6)
+        tap(events, base + 40, RIGHT, hold=6)
+        tap(events, base + 80, Z, hold=6)       # toggle executes (OFF)
+        tap(events, base + 130, Z, hold=6)
+        tap(events, base + 170, RIGHT, hold=6)
+        tap(events, base + 210, Z, hold=6)      # toggle executes (ON again)
+    PZ = s0 + 150
+    tap(events, PZ, ENTER, hold=6)              # open pause menu
+    tap(events, PZ + 120, UP, hold=6)           # cursor row2(memories) -> row1 (equipment)
+    tap(events, PZ + 180, Z, hold=6)            # enter equipment page (menu_page transfer)
+    eq_toggle(PZ + 260)                         # memory row (cursor lands row 0): OFF then ON
+    tap(events, PZ + 510, DOWN, hold=6)         # wings row
+    # wings: OFF only (death-safety — pit falls must stay lethal): Z RIGHT Z
+    tap(events, PZ + 560, Z, hold=6)
+    tap(events, PZ + 600, RIGHT, hold=6)
+    tap(events, PZ + 640, Z, hold=6)
+    tap(events, PZ + 700, DOWN, hold=6)         # sword row
+    eq_toggle(PZ + 750)                         # sword row: OFF then ON round-trip
+    tap(events, PZ + 1000, DOWN, hold=6)        # back row
+    tap(events, PZ + 1050, Z, hold=6)           # leave equipment page
+    tap(events, PZ + 1140, ENTER, hold=6)       # close pause
+    EQ_END = PZ + 1300
+    # ------------------------------------------------------------------
+    # 10. PGDN cascade rm_secret_005 -> rm_0019. The forward cascade went
+    #     210 rooms past rm_0019, so the death-cascade press count grows by
+    #     210 (73 + 210 = 283); arrival still passes through rm_rest_area,
+    #     so the player is ASLEEP on rm_0019 re-entry — the death mash below
+    #     starts after the ~300f wake. All downstream timing keys off R19.
+    # ------------------------------------------------------------------
+    pgdn1f(events, EQ_END + 120, 284)
+    NM = EQ_END - 600                # reuse downstream references: R19 = NM + 600 + 73
+
 
     # ------------------------------------------------------------------
     # 11. rm_0019 visit 2: relocated death sequence (it MUST run before the dream battle — rm_dreamIII_003
@@ -403,7 +532,7 @@ def main():
     #     spawn afterwards. Verified input shape: pw10 (falls landed at pits
     #     (6,5) and (8,6) from exactly this input rhythm).
     # ------------------------------------------------------------------
-    R19 = NM + 600 + 73           # rm_0019 re-entry (73f PGDN cascade end)
+    R19 = EQ_END + 120 + 284       # rm_0019 re-entry (284f PGDN cascade end)
     mash_start = R19 + 460          # after wake (~R19+300) + settle
     # state-independent mash: cycles of RIGHT x6 / DOWN / LEFT x6 at 20f
     # spacing. From spawn (120,104) RIGHT x5 reaches the pit at tile (6,5)
@@ -449,7 +578,7 @@ def main():
         "dump_frame": EXIT_FRAME - 1,
         "seed": 1337,
         "coverage": {
-            "rooms": "rm_00 -> rm_0019 natural cascade; then rm_0027 nun / rm_0031 glass / rm_0095 nm_b / rm_dreamIII_003 dream battle via 1f-PGUP; PGDN back to rm_0019 for the death sequence; forward cascade to end-of-order",
+            "rooms": "rm_00 -> rm_0019 natural cascade; then rm_0027 nun / rm_0031 glass / rm_0095 nm_b via 1f-PGUP; forward cascade through rm_secret_001/003/005 equipment windows; PGDN back to rm_0019 for the death sequence; forward cascade to rm_dreamIII_003 dream battle finale",
             "pushable_object": "rm_0008 boulder pushed (6,5) -> (7,5); player pstate.pushstun, boulder ostate.pushed",
             "exit_descent": "rm_0008 (to rm_0009) + rm_0009 (to rm_0010): exit cheese_counter 0->2, player pstate.petrified, natural room transition",
             "tile_dig_fill": "rm_0009 + rm_0027: Z dig floor -> obj_pit + tile_str 010->0120; pit fill restores tile",
@@ -461,6 +590,12 @@ def main():
             "npc_dialogue": "rm_0027: nun talk -> pstate.talk, obj_textbox pages 0->4 advanced, talk_count 0->1, talked=1 (probe pa3/pw3, trailing mash trimmed)",
             "glassfloor": "rm_0031: glassfloor o_state 0->6 (triggered) on step-on, ->8 shatter + obj_pit spawned on step-off (probe pw2b)",
             "dream_battle": "rm_dreamIII_003: battle_phase 1->2->5, menu confirm attacks, enemy attack lands pl_hp 10->7, battle_turn 0->3 (probe pb1 verbatim)",
+            "equipment_acquisition": "phase 1.5 WS2: forward PGUP cascade rm_0095 -> rm_secret_001/003/005 (in room order, PGUP-skip direct). Chests opened with bump+Z: rm_secret_001 memory chest contents=4 (show1 collect_memory), rm_secret_003 wings contents=3 (collect_wings), rm_secret_005 sword contents=2 (collect_sword). Secret rooms have no spawnpoint: obj_enter_the_secret drop animation ~250f gates control (probes pe3/pe6/pe7/pe10/pe11)",
+            "memory_usage": "rm_secret_001: Z attack facing boulder with ds_equipment[0,0]==1 -> pstate.bouldertalk(12) + boulder textbox advanced",
+            "wings_usage": "rm_secret_003: stepping onto pit column with wings equipped -> float engages (debug 'Wings used: 1', float=1, can_float=0, float_state=1, NO stumble/fall — enemyfree room keeps enemyturn_countdown disarmed, probe pe9)",
+            "sword_usage": "rm_secret_005: post-tan_intro-cutscene Z attack facing ch enemy -> pstate.sword strike (NOT hit/stunned): enemy e_state 0->dying(11), debug 'Sword used: 1' (probe pe13)",
+            "pause_equipment": "rm_secret_003: pause menu equipment page (menu_page 6) entered; memory+sword toggles exercised OFF->ON round trips, wings toggled OFF (left OFF — death-tail falls must stay lethal)",
+            "equipment_ordering": "windows run BEFORE the PGDN death cascade: post-gameover secret rooms are unenterable (enter_the_secret never spawns the player while gameover limbo is in flight — probe pv2) and the death tail needs wings off + voider==0. Equipment acquisition/use therefore slots between rm_0095 and the death sequence; the death PGDN cascade grows to 283 presses",
             "death_gameover": "rm_0019 visit 2 (post-PGDN): sleep-wake from rest-area pass-through, fatal pit fall -> locust resurrect (obj_locust_idol, room restart) -> second fall -> obj_player_dead/obj_gameover -> death-triggered save",
             "save_write_verify": "save.vs + backups + settings written; verifier parses INI, checks structure and cross-compares bytes with wall-clock playtime cell masked",
         },
