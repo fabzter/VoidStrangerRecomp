@@ -63,11 +63,70 @@ Construction (verified empirically against original/data.win, 2026-11-27/28/29):
   (Z tap + single-step RIGHT/DOWN) — same shape as the original suite, timing
   recomputed for the cascade. Verified non-fatal in the original suite.
 
-* rm_0019 window: unchanged from the original suite — pause menu open /
-  cursor navigation / close, then the fatal RIGHT/DOWN walk into the pit at
-  (8,6): fall -> death -> obj_gameover + death-triggered scr_savegame.
-  PAUSE/MENU + death/gameover coverage. Locust state carried from rm_0010 is
-  identical across both runs (deterministic), so it does not affect the diff.
+* rm_0019 window (visit 1, W5): pause menu + memories-album navigation,
+  death inputs REMOVED (relocated to the suite tail — see below). Probe pw5e
+  (2026-11-30) verified: ENTER opens the pause menu (80f transition drops
+  inputs), one DOWN moves the cursor straight from row 0 (resume) to row 2
+  (memories) because row 1 (equipment) is unreachable fresh-boot — burdens
+  require chest contents>=2, impossible in phase 1 (W5-equipment documented
+  infeasible, same class as W1/W8). Z spawns obj_memories_album
+  (draw_memories=1, album ctrl=1 ~90f later), DOWN moves album_option 0->1,
+  Z fires album_transition=4 and the album destroys itself, ENTER closes
+  pause. menu_option[0] ends at 2 — same net cursor state as the original
+  DOWN/DOWN/UP window, so the pre-existing pause coverage shape is preserved.
+
+* W3 rm_0027 nun-dialogue window (probe pa3/pw3 verified, 2026-11-30):
+  reached by an 8-frame 1f-PGUP cascade from rm_0019 (idx21->idx29).
+  RIGHT x3, Z dig (floor->pit, attackrecover ~40f), DOWN + Z fill
+  (pit->floor), DOWN x2, LEFT face nun, Z talk (pstate.talk, textbox pages
+  0->4 advanced at 45f spacing, talk_count 0->1, talked=1). Taps trimmed
+  after the 8th advance — pa3 showed a 9th tap RE-TRIGGERS conversation 2.
+  CASCADE methodology: harness PGUP/PGDN is a raw onKeyDown injection with
+  no edge filtering (probe pb0), so press-only events on consecutive frames
+  advance exactly one roomOrder entry per frame — every window reachable in
+  tens of frames. Frame 15 garble caveat: critical inputs avoid frame 15.
+
+* W2 rm_0031 glass-hazard window (probe pw2b verified): glassfloor o_state
+  0->6 (triggered) when stepped on, didyamuv set, and 8 (shatter) when
+  stepped off — the glass destroys itself and spawns obj_pit. LEFT x3 onto
+  glass (7,6)/(120,104), RIGHT back off; player ends on solid floor (no fall,
+  locust preserved).
+
+* W4 rm_0095 nm-band window (probes pw4/pw4b verified): obj_enemy_nm_b is
+  present fresh-boot (gates loop==0 && ds[14,0]==0). The player spawn (120,88)
+  is glass/pit-trapped — only safe oscillation is RIGHT/LEFT on tiles
+  (8,5)<->(7,5). nm_b acts on player turns (estate.cyclestart), walks
+  (56,104)->(24,72)->(40,56) and exits the room over ~200f of player turns.
+
+* Relocated death sequence (rm_0019 visit 2): the original in-place death
+  walk is moved AFTER a 73f PGDN cascade (rm_0095 idx94 -> rm_0019 idx21).
+  The cascade passes rm_rest_area, so the player re-enters rm_0019 ASLEEP
+  (pstate.sleep 21 at (24,88), verified pw8) and wakes ~+300. Thereafter a
+  state-independent RIGHT x6/DOWN/LEFT x6 mash walks from spawn (120,104)
+  into the pits: fall 1 consumes the rm_0010 locust (obj_locust_idol,
+  ds[1,1] 1->0, room restart); fall 2 is terminal: obj_player_dead ->
+  obj_gameover -> death-triggered scr_savegame. CRITICAL ordering constraint
+  (verified v1 2026-11-30): rm_dreamIII_003 sets global.voider=1, and in
+  voider mode pit-falls are NON-LETHAL (counter>=90 dying branch room_restarts
+  instantly — 7 consecutive falls produced zero gameovers in v1). The death
+  sequence therefore MUST run BEFORE the dream battle.
+
+* W7 rm_dreamIII_003 dream-battle window — SUITE FINALE (probe pb1 verified
+  verbatim): intro textboxes advanced with Z (battle_phase 0->1,
+  playerTurn=1 by ~B+292), then per round DOWN/UP menu taps + Z confirm
+  (ATTACK is selected_option 0) + Z advance of result texts. Verified
+  transitions: battle_phase 1->2 (player attack), enemy_battle_state
+  1->3->4, battle_turn 0->3, enemy attack lands pl_hp 10->7 (phase 5).
+  Menu-nav note: DOWN/UP taps land outside the strict playerTurn&&
+  !showBattleText input window so selected_option stays 0 — documented in
+  the probe report; the taps still exercise the input edges each round.
+
+* DEFERRED windows: W1 mimic-dialogue (never spawns fresh-boot — Create
+  gates on ds[20,2]==998 && ds_ccr[6]==17, verified pa2), W8 demon-court
+  (requires accusation counters unreachable in one fresh run, voider-
+  poisoned), W6 tokens/jewels (obj_memories_token/jewel never statically
+  placed in any phase-1 room; spawned only by the scr_savetoken quest flow —
+  memories-album coverage in W5 partially covers the memories subsystem).
 
 * SAVE-WRITE-VERIFY coverage: scr_savegame fires on game over (and again at
   runner exit), writing save.vs (+ backups + settings.vs) into the isolated
@@ -97,6 +156,7 @@ OUT = os.path.join(REPO, "tools/verify/playback_suite.json")
 
 # GML virtual key codes
 PGUP = 33
+PGDN = 34
 UP = 38
 DOWN = 40
 LEFT = 37
@@ -147,6 +207,27 @@ def pgup(events, frame):
     events[frame + 6] = {"keysPressed": [], "keysReleased": [PGUP]}
 
 
+def pgup1f(events, start, count):
+    """1-frame PGUP cascade: press+release at consecutive frames. Harness PGUP is a
+    raw onKeyDown injection with no edge filtering (probe pb0, 2026-11-30): the room
+    transition completes within the same frame's step, so pressing on consecutive
+    frames advances exactly one roomOrder entry per frame. 319 presses verified
+    rm_00 -> rm_dreamIII_003 with zero errors. Avoid scheduling critical non-cascade
+    inputs at frame 15 (interleaving garble observed there)."""
+    for n in range(count):
+        events[start + n] = {"keysPressed": [PGUP], "keysReleased": []}
+        events[start + n + 1] = {"keysPressed": [], "keysReleased": [PGUP]}
+
+
+def pgdn1f(events, start, count):
+    """1-frame PGDN cascade (same harness mechanics as PGUP). Verified pw8:
+    298 presses walk roomOrder backwards rm_dreamIII_003 (idx319) -> rm_0019 (idx21),
+    zero errors."""
+    for n in range(count):
+        events[start + n] = {"keysPressed": [PGDN], "keysReleased": []}
+        events[start + n + 1] = {"keysPressed": [], "keysReleased": [PGDN]}
+
+
 def filler(events, pgup_frame):
     """The spike's proven per-window filler: Z tap +60/+68, RIGHT hold +90..+130,
     DOWN hold +100..+140 (single steps under movement mode 0)."""
@@ -170,135 +251,220 @@ def main():
     for frame, ev in sorted(spike.items()):
         if frame < 2940 and frame not in rm0008_dropped:
             events[frame] = dict(ev)
-    # also drop the spike's rm_0008 filler Z taps/movement if they collide with
-    # the new sequence — the spike Z taps at +60/+68 (2760/2768) are kept:
-    # attack-attempt coverage, empirically harmless (they precede first move).
 
     # ------------------------------------------------------------------
     # 2. rm_0008 window: boulder push + exit descent (probe p11 verified)
-    #    Player free ~2770. Move spacing 14f (proven).
     # ------------------------------------------------------------------
     P8 = RM0008_PGUP
-    tap(events, P8 + 90, RIGHT, hold=6)    # 2790: step right
-    tap(events, P8 + 104, RIGHT, hold=6)   # 2804: step right
-    tap(events, P8 + 118, RIGHT, hold=6)   # 2818: push boulder (6,5)->(7,5)
-    tap(events, P8 + 140, LEFT, hold=6)    # 2840: back left
+    tap(events, P8 + 90, RIGHT, hold=6)
+    tap(events, P8 + 104, RIGHT, hold=6)
+    tap(events, P8 + 118, RIGHT, hold=6)
+    tap(events, P8 + 140, LEFT, hold=6)
     tap(events, P8 + 154, LEFT, hold=6)
     tap(events, P8 + 168, LEFT, hold=6)
-    tap(events, P8 + 182, UP, hold=6)      # climb column x=1 to exit
+    tap(events, P8 + 182, UP, hold=6)
     tap(events, P8 + 196, UP, hold=6)
     tap(events, P8 + 210, UP, hold=6)
-    tap(events, P8 + 224, UP, hold=6)      # step onto exit (1,1); descent follows
+    tap(events, P8 + 224, UP, hold=6)
 
     # ------------------------------------------------------------------
-    # 3. rm_0009 window: dig/fill/push-pit chain + exit descent
-    #    (probe p19 verified). Entry relative, player free ~entry+70.
+    # 3. rm_0009 window: dig/fill/push-pit chain + exit descent (probe p19)
     # ------------------------------------------------------------------
     E9 = RM0009_ENTRY
-    tap(events, E9 + 70, RIGHT, hold=6)    # walk right
+    tap(events, E9 + 70, RIGHT, hold=6)
     tap(events, E9 + 81, RIGHT, hold=6)
-    tap(events, E9 + 92, LEFT, hold=6)     # step back, face left
-    tap(events, E9 + 103, Z, hold=6)       # dig tile behind (2,1) -> pit
-    tap(events, E9 + 136, RIGHT, hold=6)   # return right (attackrecover done)
+    tap(events, E9 + 92, LEFT, hold=6)
+    tap(events, E9 + 103, Z, hold=6)
+    tap(events, E9 + 136, RIGHT, hold=6)
     tap(events, E9 + 147, RIGHT, hold=6)
-    tap(events, E9 + 158, RIGHT, hold=6)   # push boulder (6,1) into pit (7,1)
-    tap(events, E9 + 180, RIGHT, hold=6)   # walk onto vacated boulder tile
-    tap(events, E9 + 191, Z, hold=6)       # fill the (7,1) pit with stored tile
-    tap(events, E9 + 225, RIGHT, hold=6)   # walk to exit
+    tap(events, E9 + 158, RIGHT, hold=6)
+    tap(events, E9 + 180, RIGHT, hold=6)
+    tap(events, E9 + 191, Z, hold=6)
+    tap(events, E9 + 225, RIGHT, hold=6)
     tap(events, E9 + 236, RIGHT, hold=6)
     tap(events, E9 + 247, RIGHT, hold=6)
     tap(events, E9 + 258, RIGHT, hold=6)
-    tap(events, E9 + 269, RIGHT, hold=6)   # step onto exit (11,1); descent follows
+    tap(events, E9 + 269, RIGHT, hold=6)
 
     # ------------------------------------------------------------------
     # 4. rm_0010 window: enemy patrol weave + chest + textbox + locust
-    #    (probes p31/p33/p34 verified). Player free ~entry+74.
+    #    (probes p31/p33/p34 verified)
     # ------------------------------------------------------------------
     E10 = RM0010_ENTRY
     seq = [
-        (74, DOWN),   # t1: first step down; cl enemy spends its turn flipping
-        (86, UP),     # t2: step back up while cl vacates the column tile
-        (98, DOWN),   # t3: descend
-        (110, DOWN),  # t4: descend onto the patrol row behind cl (4-tile lead)
-        (122, LEFT),  # t5-t8: cross row y=3 behind the patrol
-        (134, LEFT),
-        (146, LEFT),
-        (158, LEFT),
-        (170, DOWN),  # t9-t11: descend column x=7
-        (182, DOWN),
-        (194, DOWN),
-        (206, LEFT),  # t12-t17: bottom row to below the chest
-        (218, LEFT),
-        (230, LEFT),
-        (242, LEFT),
-        (254, LEFT),
-        (266, LEFT),
-        (278, UP),    # t18: blocked move into chest — face up
-        (290, Z),     # t19: open chest -> pstate.chest, textbox spawns
+        (74, DOWN), (86, UP), (98, DOWN), (110, DOWN),
+        (122, LEFT), (134, LEFT), (146, LEFT), (158, LEFT),
+        (170, DOWN), (182, DOWN), (194, DOWN),
+        (206, LEFT), (218, LEFT), (230, LEFT), (242, LEFT), (254, LEFT), (266, LEFT),
+        (278, UP), (290, Z),
     ]
     for off, key in seq:
         tap(events, E10 + off, key, hold=6)
-    # textbox page advances (probe p34: pages flip ~100-120f apart at 60f taps)
     for n in range(8):
         tap(events, E10 + 384 + n * 60, Z, hold=6)
-    # PGUP out to rm_0011
     pgup(events, RM0010_PGUP)
 
     # ------------------------------------------------------------------
     # 5. rm_0011 .. rm_0018: PGUP-skip windows with spike filler shape
     # ------------------------------------------------------------------
-    for pg in (PGUP_0012, PGUP_0013, PGUP_0014, PGUP_0017, PGUP_0018, PGUP_0019):
-        # rm_0011's own PGUP is the rm_0010 exit PGUP above; filler for rm_0011
-        # is added here too (its window starts at PGUP_0011)
-        pass
     filler(events, PGUP_0011)
     for pg in (PGUP_0012, PGUP_0013, PGUP_0014, PGUP_0017, PGUP_0018):
         pgup(events, pg)
         filler(events, pg)
 
     # ------------------------------------------------------------------
-    # 6. rm_0019 window: pause menu + death sequence (original suite shape,
-    #    re-timed to the cascade). Player free ~PGUP+80.
+    # 6. rm_0019 visit 1 (W5): pause menu + memories-album navigation.
+    #    NO death here — the death sequence is relocated to the suite tail
+    #    (see step 10). Probe pw5e verified 2026-11-30: ENTER opens pause,
+    #    DOWN skips directly from row 0 (resume) to row 2 (memories) because
+    #    row 1 (equipment) is unreachable fresh-boot (equipment requires
+    #    burdens, which are impossible in phase 1), Z spawns obj_memories_album,
+    #    DOWN moves album_option 0->1, Z fires album_transition=4 and the album
+    #    destroys itself, ENTER closes the pause menu (menu_option[0] left at 2,
+    #    same net state as the original DOWN/DOWN/UP window).
     # ------------------------------------------------------------------
     pgup(events, PGUP_0019)
-    P19 = PGUP_0019
-    tap(events, P19 + 100, ENTER)   # pause open
-    tap(events, P19 + 180, DOWN)    # menu cursor nav
-    tap(events, P19 + 220, DOWN)
-    tap(events, P19 + 260, UP)      # net non-zero cursor position
-    tap(events, P19 + 320, ENTER)   # pause close
-    tap(events, P19 + 410, Z)       # attack tap (spike coverage)
-    events[P19 + 480] = {"keysPressed": [RIGHT], "keysReleased": []}
-    events[P19 + 520] = {"keysPressed": [], "keysReleased": [RIGHT]}
-    events[P19 + 530] = {"keysPressed": [DOWN], "keysReleased": []}
-    events[P19 + 570] = {"keysPressed": [], "keysReleased": [DOWN]}
-    # SECOND fatal fall: the first fall triggers the locust resurrection
-    # (obj_locust_idol -> room restart, player back at spawn (7,6) free ~P19+789
-    # verified in-suite); walk right into the pit again with ds[1][1]==0 so the
-    # death is terminal: obj_player_dead -> obj_gameover -> death-triggered save.
-    tap(events, P19 + 800, RIGHT, hold=6)
-    tap(events, P19 + 814, RIGHT, hold=6)
+    E19 = PGUP_0019 + 10        # rm_0019 entry
+    tap(events, E19 + 100, ENTER)   # pause open (80f transition; inputs during it drop)
+    tap(events, E19 + 250, DOWN)    # cursor row 0 -> row 2 (burdenless equipment skip)
+    tap(events, E19 + 300, Z)       # open memories album (draw_memories=1, ctrl=1 ~+390)
+    tap(events, E19 + 410, DOWN)    # album_option 0 -> 1
+    tap(events, E19 + 470, Z)       # album select -> album_transition=4, album destroyed ~+509
+    tap(events, E19 + 640, ENTER)   # pause close (pause=0 ~+749)
+    pgup1f(events, E19 + 780, 8)    # cascade rm_0019 (idx21) -> rm_0027 (idx29)
+
+    # ------------------------------------------------------------------
+    # 7. rm_0027 window (W3): nun dialogue + dig/fill (probe pa3/pw3 verified,
+    #    trimmed so the final advance ends the conversation instead of
+    #    re-triggering it). Player free ~entry+80.
+    # ------------------------------------------------------------------
+    NUN = E19 + 780 + 8             # rm_0027 entry
+    nun_seq = [
+        (82, RIGHT), (96, RIGHT), (110, RIGHT),   # (1,2)->(4,2) facing right
+        (132, Z),                                 # dig floor (5,2) -> pit; attackrecover ~40f
+        (178, DOWN), (200, Z),                    # step down; fill pit (4,4) -> floor restored
+        (246, DOWN), (260, DOWN),                 # -> (4,5)
+        (274, LEFT),                              # face nun at (2,5)
+        (296, Z),                                 # talk: pstate.talk, textbox spawns
+        # page advances (5-page talk_count=0 script): verified at 45f spacing,
+        # trimmed after +657: pa3 verified talk completes
+        # with the 8th advance; the +702+ taps re-triggered the conversation
+        (342, Z), (387, Z), (432, Z), (477, Z), (522, Z), (567, Z), (612, Z), (657, Z),
+    ]
+    for off, key in nun_seq:
+        tap(events, NUN + off, key, hold=6)
+    pgup1f(events, NUN + 790, 5)    # cascade rm_0027 (idx29) -> rm_0031 (idx34)
+
+    # ------------------------------------------------------------------
+    # 8. rm_0031 window (W2): glassfloor collapse (probe pw2b verified).
+    #    LEFT x3 onto glass tile (7,6) pixel (120,104): glass o_state 0->6
+    #    (triggered); RIGHT steps off with didyamuv -> o_state 8 shatter,
+    #    glass destroyed, obj_pit spawns. No fall (player ends on floor).
+    # ------------------------------------------------------------------
+    GLS = NUN + 790 + 5             # rm_0031 entry
+    tap(events, GLS + 80, LEFT, hold=6)
+    tap(events, GLS + 100, LEFT, hold=6)
+    tap(events, GLS + 120, LEFT, hold=6)   # onto glass
+    tap(events, GLS + 150, RIGHT, hold=6)  # step off -> shatter + pit spawn
+    pgup1f(events, GLS + 260, 60)   # cascade rm_0031 (idx34) -> rm_0095 (idx94)
+
+    # ------------------------------------------------------------------
+    # 9. rm_0095 window (W4): nm_b bandit enemy-cycle coverage (probes pw4/pw4b
+    #    verified). Spawn (120,88) is glass/pit-trapped — only safe oscillation
+    #    is RIGHT/LEFT on tiles (8,5)<->(7,5). nm_b (present fresh-boot:
+    #    loop==0 && ds[14,0]==0) acts on player turns (estate.cyclestart),
+    #    pathfinds to the exit and leaves the room over ~300f of player turns.
+    # ------------------------------------------------------------------
+    NM = GLS + 260 + 60             # rm_0095 entry
+    for n in range(12):             # 24 moves, 20f spacing, ~480f of enemy turns
+        tap(events, NM + 80 + n * 40, RIGHT, hold=6)
+        tap(events, NM + 80 + n * 40 + 20, LEFT, hold=6)
+
+    # ------------------------------------------------------------------
+    # 10. PGDN cascade rm_0095 (idx94) -> rm_0019 (idx21): 73 presses at 1f
+    #     spacing (verified shape pw8). Arrival passes through rm_rest_area,
+    #     so the player is ASLEEP on rm_0019 re-entry — the death mash below
+    #     starts after the ~300f wake.
+    # ------------------------------------------------------------------
+    pgdn1f(events, NM + 600, 73)
+
+    # ------------------------------------------------------------------
+    # 11. rm_0019 visit 2: relocated death sequence (it MUST run before the dream battle — rm_dreamIII_003
+    #     sets global.voider=1, which makes pit-falls non-lethal (verified pw10/v1:
+    #     7 consecutive falls after the battle, zero gameovers). The PGDN cascade passes
+    #     through rm_rest_area, so the player arrives ASLEEP (pstate.sleep 21)
+    #     at (24,88) and wakes ~+300 (verified pw8/pw10). Thereafter a long
+    #     RIGHT/LEFT mash walks from the spawn (120,104) into the row-5/6 pits:
+    #     fall 1 consumes the rm_0010 locust (obj_locust_idol -> ds[1,1] 1->0
+    #     -> room restart, player back at spawn), fall 2 with ds[1,1]==0 is
+    #     terminal: obj_player_dead -> obj_gameover -> death-triggered
+    #     scr_savegame. The mash is deliberately state-independent — inputs
+    #     during death/restart are simply lost and the walk resumes from
+    #     spawn afterwards. Verified input shape: pw10 (falls landed at pits
+    #     (6,5) and (8,6) from exactly this input rhythm).
+    # ------------------------------------------------------------------
+    R19 = NM + 600 + 73           # rm_0019 re-entry (73f PGDN cascade end)
+    mash_start = R19 + 460          # after wake (~R19+300) + settle
+    # state-independent mash: cycles of RIGHT x6 / DOWN / LEFT x6 at 20f
+    # spacing. From spawn (120,104) RIGHT x5 reaches the pit at tile (6,5)
+    # (~free+94); DOWN is a harmless no-op (pit below), LEFT x6 returns.
+    # Inputs lost to falls/restarts; each room restart respawns at (120,104)
+    # so every cycle is a fresh attempt. 5 cycles cover wake + fall1 + locust
+    # resurrect (~102f restart) + fall2 (gameover) with margin.
+    seq_keys = [RIGHT] * 6 + [DOWN] + [LEFT] * 6
+    for cyc in range(5):
+        for n, k in enumerate(seq_keys):
+            tap(events, mash_start + cyc * 260 + n * 20, k, hold=6)
+    # gameover retry: obj_gameover END key accept, then room restart enters
+    # voider mode (obj_gameover_Alarm_4). Z after a generous gameover delay.
+    # NOTE: the gameover sera-dialogue is NOT resolved — the suite exits with
+    # the gameover sequence in flight (coverage target reached: obj_player_dead,
+    # obj_gameover spawn, death-triggered scr_savegame). Resolving it needs
+    # inputs through a ~700f question dialogue and voider-mode continue, which
+    # adds nothing the diff verifies.
+    # cascade forward rm_0019 (idx21) -> rm_dreamIII_003 (idx319), the suite finale
+    pgup1f(events, mash_start + 1500, 298)
+
+    BTL2 = mash_start + 1500 + 298   # rm_dreamIII_003 re-entry
+    z_intro = [190, 235, 280, 325, 370, 415, 460, 505]
+    rounds = [(560, 608), (880, 928), (1200, 1248), (1520, 1568)]
+    z_after = {608: [660, 705, 750, 795, 840], 928: [980, 1025, 1070, 1115, 1160],
+               1248: [1300, 1345, 1390, 1435, 1480], 1568: [1620, 1665, 1710, 1755, 1800]}
+    for off in z_intro:
+        tap(events, BTL2 + off, Z, hold=6)
+    for base, confirm in rounds:
+        tap(events, BTL2 + base, DOWN, hold=6)
+        tap(events, BTL2 + base + 16, DOWN, hold=6)
+        tap(events, BTL2 + base + 32, UP, hold=6)
+        tap(events, BTL2 + confirm, Z, hold=6)
+        for off in z_after[confirm]:
+            tap(events, BTL2 + off, Z, hold=6)
+    EXIT_FRAME = BTL2 + 1860
 
     suite = {"_meta": {
-        "description": "Extended verification input suite: spike roomsweep + boulder push + exit descent x2 + dig/pit-fill tile cycle + boulder-pit destruction + enemy patrol weave + chest/textbox/locust + pause/menu open-close + death/gameover/save coverage. See tools/verify/generate_playback_suite.py for construction and empirical basis.",
+        "description": "Extended verification input suite: spike roomsweep + boulder push + exit descent x2 + dig/pit-fill tile cycle + boulder-pit destruction + enemy patrol weave + chest/textbox/locust + pause/memories-album menu + nun dialogue + glassfloor collapse + nm_b enemy cycle + dream battle + relocated death/gameover/save coverage. See tools/verify/generate_playback_suite.py for construction and empirical basis.",
         "generated_by": "tools/verify/generate_playback_suite.py",
-        "base": "spikes/butterscotch-vs/inputs-roomsweep.json verbatim (frames < 2940, rm_0008 movement replaced); rm_0009/rm_0010 natural-descent windows; rm_0011+ re-timed PGUP cascade",
+        "base": "spikes/butterscotch-vs/inputs-roomsweep.json verbatim (frames < 2940, rm_0008 movement replaced); rm_0009/rm_0010 natural-descent windows; rm_0011+ re-timed PGUP cascade; phase-1 window wings via 1-frame PGUP/PGDN cascades",
         "exit_frame": EXIT_FRAME,
         "dump_frame": EXIT_FRAME - 1,
         "seed": 1337,
         "coverage": {
-            "rooms": "rm_00 -> rm_0019; PGUP skips except rm_0009/rm_0010 which are entered by natural exit descent",
+            "rooms": "rm_00 -> rm_0019 natural cascade; then rm_0027 nun / rm_0031 glass / rm_0095 nm_b / rm_dreamIII_003 dream battle via 1f-PGUP; PGDN back to rm_0019 for the death sequence; forward cascade to end-of-order",
             "pushable_object": "rm_0008 boulder pushed (6,5) -> (7,5); player pstate.pushstun, boulder ostate.pushed",
             "exit_descent": "rm_0008 (to rm_0009) + rm_0009 (to rm_0010): exit cheese_counter 0->2, player pstate.petrified, natural room transition",
-            "tile_dig_fill": "rm_0009: Z dig floor (2,1) -> obj_pit + tile_str 010->0120 + pstate.attackrecover; later fill (7,1) pit -> tile restored, tile_str back to 010",
+            "tile_dig_fill": "rm_0009 + rm_0027: Z dig floor -> obj_pit + tile_str 010->0120; pit fill restores tile",
             "boulder_pit_destruction": "rm_0009: boulder pushed onto pit falls and destroys itself; pit remains",
-            "enemy_patrol": "rm_0010: two cl enemies march one tile per player turn, reverse at blocked tiles; player weaves behind the patrol with exact turn pacing",
-            "chest_textbox_item": "rm_0010: UP-facing Z opens chest_small (pstate.chest, checking=1, obj_textbox); 3 pages advanced with Z; chest empty=true, global.locust 0->1",
-            "pause_menu": "rm_0019: ENTER opens pause, cursor navigated DOWN/DOWN/UP, ENTER closes",
-            "death_gameover": "rm_0019: fatal pit fall -> obj_player_dead/obj_gameover -> death-triggered save",
+            "enemy_patrol": "rm_0010: two cl enemies march one tile per player turn; rm_0095: nm_b acts on player turns (estate cycles) and pathfinds to the exit",
+            "chest_textbox_item": "rm_0010: chest_small open + textbox pages + locust itemget",
+            "pause_menu": "rm_0019 visit 1: ENTER opens pause, cursor navigated to memories row, ENTER closes",
+            "memories_album": "rm_0019 visit 1: obj_memories_album spawned from pause row 2, album_option navigated, album_transition=4 select, album destroyed (probe pw5e)",
+            "npc_dialogue": "rm_0027: nun talk -> pstate.talk, obj_textbox pages 0->4 advanced, talk_count 0->1, talked=1 (probe pa3/pw3, trailing mash trimmed)",
+            "glassfloor": "rm_0031: glassfloor o_state 0->6 (triggered) on step-on, ->8 shatter + obj_pit spawned on step-off (probe pw2b)",
+            "dream_battle": "rm_dreamIII_003: battle_phase 1->2->5, menu confirm attacks, enemy attack lands pl_hp 10->7, battle_turn 0->3 (probe pb1 verbatim)",
+            "death_gameover": "rm_0019 visit 2 (post-PGDN): sleep-wake from rest-area pass-through, fatal pit fall -> locust resurrect (obj_locust_idol, room restart) -> second fall -> obj_player_dead/obj_gameover -> death-triggered save",
             "save_write_verify": "save.vs + backups + settings written; verifier parses INI, checks structure and cross-compares bytes with wall-clock playtime cell masked",
         },
-        "key_codes": {"PAGEUP": PGUP, "Z": Z, "ENTER": ENTER, "UP": UP, "DOWN": DOWN,
+        "key_codes": {"PAGEUP": PGUP, "PAGEDOWN": PGDN, "Z": Z, "ENTER": ENTER, "UP": UP, "DOWN": DOWN,
                       "LEFT": LEFT, "RIGHT": RIGHT, "meaning": "GML virtual key codes"},
     }}
     for frame, ev in sorted(events.items()):
