@@ -335,6 +335,71 @@ def register_included_csv(tree_dir, outdir, report):
     _write_text(yyp_path, s)
     report["included_files_added"] = ["voidstranger_data.csv"]
 
+# data.win SepMasks enum -> modern .yy collisionKind. The two enums DO NOT
+# share numbering: data.win SepMasks AxisAlignedRect=0, while .yy collisionKind
+# Precise=0, Rectangle=1 (verified: yy-typings enum CollisionKind repr order,
+# gm-forge edit_sprite docs, and the empirical 2026-11-30 triage — a scaffold
+# carrying collisionKind=(int)SepMasks compiles every sprite Precise instead
+# of Rectangle, changing collision geometry game-wide; first behavioral victim
+# rm_0061 dead_end detection against spr_empty-carrying persistent collision
+# objects, see out/triage-ide-divergence-report.md). The scaffold is frozen,
+# so the correction is applied here at copy time, sourced from the canonical
+# tree sprite metadata, never from the scaffold's own (wrong) values.
+SEPMASKS_TO_COLLISION_KIND = {
+    "AxisAlignedRect": 1,   # Rectangle
+    "Precise": 0,
+    "PrecisePerFrame": 4,
+    "RotatedRect": 5,       # RotatedRectangle — unused in donor
+}
+
+
+def fixup_sprite_collision_kinds(tree_dir, outdir, report):
+    """Rewrite collisionKind in every copied sprite .yy from the canonical
+    tree metadata. Scaffold sprites all carry collisionKind=0 (Precise) due to
+    SplitGM's raw (int)SepMasks emission; donor truth is AxisAlignedRect for
+    all 2860 sprites. Synthesized backing sprites (tilesets) do not exist yet
+    at this point in the build — tiles.inject owns their collisionKind."""
+    sprites_tree = os.path.join(tree_dir, "sprites")
+    fixed, missing_meta, missing_yy, already = 0, 0, 0, 0
+    sprites_out = os.path.join(outdir, "sprites")
+    if not os.path.isdir(sprites_out):
+        report["unmapped"].append({
+            "kind": "sprite-collisionkind", "file": "sprites/",
+            "why": "outdir has no sprites directory (scaffold copy incomplete)"})
+        return
+    for entry in sorted(os.listdir(sprites_out)):
+        yy_path = os.path.join(sprites_out, entry, entry + ".yy")
+        if not os.path.isfile(yy_path):
+            missing_yy += 1
+            continue
+        meta_path = os.path.join(sprites_tree, entry, "meta.json")
+        if not os.path.isfile(meta_path):
+            missing_meta += 1
+            continue
+        meta = json.load(open(meta_path, encoding="utf-8"))
+        sep = (meta.get("props") or {}).get("separateMasks")
+        kind = SEPMASKS_TO_COLLISION_KIND.get(sep)
+        if kind is None:
+            report["unmapped"].append({
+                "kind": "sprite-collisionkind", "file": entry,
+                "why": "unknown separateMasks value %r in tree metadata" % (sep,)})
+            continue
+        yy = parse_lenient(yy_path)
+        if yy.get("collisionKind") == kind:
+            already += 1
+            continue
+        yy["collisionKind"] = kind
+        with open(yy_path, "w", encoding="utf-8") as f:
+            json.dump(yy, f, indent=2)
+            f.write("\n")
+        fixed += 1
+    report["sprite_collisionkinds_fixed"] = fixed
+    report["sprite_collisionkinds_already_correct"] = already
+    if missing_meta:
+        report["sprite_collisionkinds_missing_tree_meta"] = missing_meta
+    if missing_yy:
+        report["sprite_collisionkinds_missing_yy"] = missing_yy
+
 
 def backgrounds_evidence(tree_dir, report):
     """Task 6 backgrounds finding — confirmation, not injection.
@@ -393,6 +458,10 @@ def build(outdir=None, scaffold_dir=None, tree_dir=None, platforms=("mac",), don
     }
 
     copy_scaffold(scaffold_dir, outdir, report)
+
+    # Sprite collision masks: correct the scaffold's inverted collisionKind
+    # before anything downstream consumes the project (compile reads .yy only).
+    fixup_sprite_collision_kinds(tree_dir, outdir, report)
 
     objs_by_len, scaffold_events = build_object_event_index(scaffold_dir)
     overwrite_object_events(tree_gml, outdir, objs_by_len, scaffold_events, report)

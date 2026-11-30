@@ -209,7 +209,7 @@ def build_sprite_yy(name, width, height, frame_guid, layer_guid, keyframe_guid):
         "bbox_left": 0,
         "bbox_right": width - 1,
         "bbox_top": 0,
-        "collisionKind": 0,
+        "collisionKind": 1,  # Rectangle — .yy numbering (Precise=0, Rectangle=1); backing sheets must not compile precise masks (donor sprites are all AxisAlignedRect), see generate.SEPMASKS_TO_COLLISION_KIND
         "collisionTolerance": 0,
         "DynamicTexturePage": False,
         "edgeFiltering": False,
