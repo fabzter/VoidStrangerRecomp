@@ -280,3 +280,28 @@ generate.build(outdir, platforms=("mac",), donor_dir=None)
 | `test_yypgen_bootcheck.py` | boot log parsing, classification, verdict logic, orchestration fakes |
 | `test_ide_diff.py` | extraction + result-schema contract |
 | `test_verification_gate.py`, `test_rebuild_*.py`, `test_enrichment.py`, `test_tree_*.py` | the data.win-path suites (unchanged, must stay green) |
+
+## Verified generation defects — case file (2026-11-30)
+
+Three silent defects were found and fixed by behavioral+pixel differential
+verification of the IDE-compiled artifact. None produce compile diagnostics.
+Record kept because the failure classes generalize to any regeneration pipeline.
+
+1. **collisionKind inversion** (fix commit 7b0fd00): data.win SepMasks and .yy
+   collisionKind number Rectangle/Precise inversely. Naive pass-through compiled
+   all sprites precise → transparent collision carriers got empty masks →
+   invisible walls non-colliding. Found via a death the donor never suffers in
+   rm_0061 under identical inputs.
+2. **interpolate_pixels regression** (fix 26c6e4e): platform options emitted the
+   IDE default bilinear(true); donor is nearest-neighbor(false), evidenced by
+   the compiled-output flag presence (UTMT GeneralInfo) and pixel gradients.
+3. **output_tileset.png requirement** (fix a597bcc): GMAssetCompiler.dll binds
+   BGND textures only when a literal output_tileset.png (border-inclusive padded
+   sheet) exists per tileset dir — undocumented, found by decompiling the
+   compiler. Absent → all backgrounds compile tpagOffset=0, tile layers draw
+   nothing while sprites render fine. The emitted sheet is the extraction sheet
+   byte-layout, verified byte-exact against donor tile pages.
+
+Lesson: compile success is never correctness evidence. Only artifact-level
+inspection (UTMT read-back, pixel comparison, behavioral replay) proves a
+generation correct.
