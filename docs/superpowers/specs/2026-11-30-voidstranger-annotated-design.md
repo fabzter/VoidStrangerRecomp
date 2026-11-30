@@ -175,14 +175,20 @@ fabzter GitHub, same hygiene as predecessor (no game content committed):
 
 1. Real save states: quicksave/quickload, multiple slots, rewind; perfect
    restore proven by oracle; hidden file-state handled.
-2. Guided tour: never stuck on "what do I do now" — ambient signals + a route
-   planner that knows what is reachable from current state and suggests order.
+2. Guided tour: never stuck on "what do I do now" — ambient signals + a curated
+   macro-progression route planner (flag/counter dependency graph, canonical-
+   narrative-first, sequence-break hints as commentary; NOT a puzzle solver).
 3. Director's commentary: toggleable explicit layer explaining narrative
    nesting, mechanics, and what-if as they happen.
 4. Exploration kit: teleport, mode/flag toggles, force rare events, live state
-   inspector, completion tracker (128 mementos + final memory + endings).
+   inspector, completion tracker. Completion = union-of-experiences ledger
+   across branches (forced events marked), scope = everything documented, phased
+   core-spine-first.
 5. Ambient-native presentation wherever feasible; explicit only when needed.
-6. Unannotated gameplay provably identical to donor at all times.
+6. Unannotated gameplay provably identical to the verified baseline runtime at
+   all times (pinned-baseline dual-binary engine-regression gate).
+7. Save-state meta-visibility toggle: invisible (default) vs authentic mode.
+8. Union-of-experiences completion ledger persisting across rewind branches.
 
 ## Non-goals / anti-goals
 
@@ -275,22 +281,29 @@ Four are settled here as builder calls; three are owner decisions (open, below).
   sokoban reachability / brand-carveability reasoning is OUT of scope (that is a
   solver, a different product). Fits the 1-2 wk routing phase.
 
-### Open — owner decisions
+### Owner decisions (ratified 2026-11-30)
 
-- **Q-A. Meta-system visibility:** are save states invisible to the game's
-  anti-save-scumming systems (death-quit/fast-reload counters, demon court), or
-  authentic (the game detects and reacts)? Recommendation: a toggle — invisible
-  by default, explicit "authentic mode" when the owner wants the court to react.
-- **Q-B. Completion scope ("everything"):** core spine (mementos + final memory
-  + endings + main secret modes) vs everything documented (adds 0stRanger shmup,
-  Cif's Challenge, brand chambers, White Void save-deleting ending, sound-test
-  codes, secret fruits, dev room, EX social pixels, the impossible ending).
-  Special cases need handling: save-deleting endings, deliberate crashes,
-  socially gated content, kit-assisted completion.
-- **Q-C. Completion tracking model:** current-timeline tracker (rewind loses
-  credit) vs union-of-experiences ledger (persistent external record of
-  everything witnessed across branches). Sub-question: do kit-forced events
-  count as "experienced"? Recommendation: union ledger, given the goal.
+- **Q-A. Meta-system visibility = TOGGLE.** Invisible by default: the tool
+  forges consistent file/time lineage so the game never notices a rewind and
+  the demon court stays quiet — try anything freely. An explicit "authentic
+  mode" lets the game detect and react (court judgment on save-scumming) when
+  the owner wants that experience. The conflict becomes a feature.
+- **Q-C. Completion tracking = UNION-OF-EXPERIENCES LEDGER.** A persistent
+  external record of everything witnessed across all save-state branches;
+  rewinding past an ending does not erase credit for having seen it. Kit-forced
+  events count as experienced but are marked distinctly ("forced" vs "earned")
+  so the ledger is honest about how each was reached. This shapes the save-state
+  data model and the completion database, not just P6 UI.
+- **Q-B. Completion scope = EVERYTHING DOCUMENTED, PHASED.** Core spine first
+  (128 mementos + final memory + all endings + main secret modes: voider,
+  endless, demon court, dreams), then the deep cuts as the annotation database
+  grows: 0stRanger shmup, Cif's Challenge, brand chambers, White Void
+  save-deleting ending, sound-test codes, secret fruits, dev room, EX social
+  pixels, the intentionally-impossible ending. Special cases get explicit
+  handling, never silent skips: save-deleting endings (sandbox protects the
+  real save; the event is witnessed and logged), deliberate crashes, socially
+  gated content (documented as unreachable-solo, kit-assisted), kit-assisted
+  completion (marked forced).
 
 ## What's left to the builder
 
