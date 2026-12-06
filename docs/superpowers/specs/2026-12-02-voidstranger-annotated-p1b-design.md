@@ -126,7 +126,8 @@ Initial chunk set:
 | `TIME` | logical time environment, RNG, entropy provenance |
 | `INPT` | keyboard/mouse/gamepad persistent and boundary state |
 | `ROOM` | current room identity, order, views, cameras, backgrounds, layer/tile state, saved persistent rooms |
-| `INST` | instance/struct/global object graph and intern tables |
+| `INST` | instance/struct/global object graph roots and self-vars (pure `(kind, graph_id)` references into `GRPH`; NO inline object definitions) |
+| `GRPH` | snapshot-wide intern/definition tables (dense strings[]/arrays[]/methods[]/structs[]/instances[]) + global refcount-closure metadata. **Written LAST at capture; read FIRST at decode by fourcc directory lookup regardless of directory position.** *(Added 2026-12-06, P1 review #2: cross-chunk identity requires a single snapshot-wide table, not per-chunk inline definitions.)* |
 | `DSCR` | ds pools, buffers, mp grids |
 | `AUDI` | semantic voice table, counters, listener/group/master state, emitters |
 | `RNDR` | renderer/GML-visible draw state and backend-independent GPU state |
@@ -135,7 +136,7 @@ Initial chunk set:
 | `VSPC` | Void-Stranger-specific semantic policy data: DYNAMIC capture-time SHA-256 audit digest of the 18 `ds_player_info` lineage cells (controller verifies memory-vs-`save.vs` agreement; no static coordinates, no patching inputs — authentic dropped, §15 D6). *(Amended 2026-12-04 per Neon review #15.6.)* |
 | `DIGS` | final canonical state digest inputs for oracle/debugging |
 
-The chunking is dependency ordered for humans only. Decode first builds intern tables and validates every reference, then instantiates state.
+The chunking is dependency ordered for humans only. **Decode reads `GRPH` FIRST by fourcc directory lookup (regardless of its directory position — it is written last at capture), builds the snapshot-wide intern tables, validates every reference across INST/DSCR/ROOM, and reconstructs refcounts ONCE globally (+1 per structInstances entry, +0 for staticStructs[i]/staticParent, 0 registry ref for globalScopeInstance); only then does it instantiate state.** No chunk may emit inline object definitions across chunk boundaries — all object identity resolves through GRPH.
 
 ### 3.3 Identity-preserving GML object graph
 

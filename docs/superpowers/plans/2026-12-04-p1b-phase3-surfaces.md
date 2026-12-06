@@ -45,7 +45,7 @@
 - Consumes: Phase 2 slot-structure restore; Phase 0 Task 4 proof.
 - Produces: pixel-exact SURF round-trip; DIGS surface slot map + color-pixel hashes (spec §11.2 P3 ownership).
 
-- [ ] **Step 1: Failing test:** asymmetric-pattern surfaces (incl. application surface) capture→dirty→restore→pixel memcmp exact; tombstone positions preserved; surface_create id sequence exact; sprt.count assertion fires on dynamic sprite.
+- [ ] **Step 1: Failing test:** asymmetric-pattern surfaces (incl. application surface) capture→dirty→restore→pixel memcmp exact; tombstone positions preserved; surface_create id sequence exact; sprt.count assertion fires on dynamic sprite. **B4 fault-injection (review #1 confirmation): pixel restore uses the SERIALIZED applicationSurfaceId (not ambient); a SetPixels/glCreateSurface failure mid-rebuild leaves the OLD pixel table intact (two-phase build/swap).**
 - [ ] **Step 2: Build + run → FAIL:** `cmake --build engine/build-test --target test_surface_restore` → "No rule to make target".
 - [ ] **Step 3: Implement.**
 - [ ] **Step 4: Build + run → PASS:** `cmake --build engine/build-test --target test_surface_restore && ctest --test-dir engine/build-test -R surface_restore -V` → passed.
@@ -68,7 +68,7 @@
 ### Task 3: Tilemap copy-back + persistent inactive rooms
 
 **Files:**
-- Modify: `engine/src/snapshot/capture_layers.c` (ROOM: full tile data when owned, room/layer/element identity when borrowed; savedRoomStates for ALL initialized persistent rooms — basic capture landed Phase 1, this adds full tile payloads)
+- Modify: `engine/src/snapshot/capture_layers.c` (ROOM: **full tileElement + tilemapData payloads ALREADY captured in Phase 1 (ruling R7) — this task does NOT add capture; it focuses on the RESTORE side: copy-back identity rules, borrowed-element rebind validation, lazy-room payload reload, and the persistent-room tilemap oracle.** Synced 2026-12-06 with Phase 1 rev2 R7, review #13 confirmation).
 - Modify: `engine/src/snapshot/install.c` (copy-back identity rules, rebind validation)
 - Modify: `engine/src/data_win.c` + `engine/src/runner.c` (lazy-room payload reload plumbing for restored persistent rooms — Neon #13.6)
 - Create: `engine/tests/test_tilemap_persistent.c`
