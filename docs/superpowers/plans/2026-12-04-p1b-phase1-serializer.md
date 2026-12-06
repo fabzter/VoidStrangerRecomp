@@ -60,7 +60,7 @@ Every item below is assigned to a concrete task step. Items belonging to Phases 
 - **B2** struct-valued static selfVars order → Task 2 (two-pass shell-allocate then populate) + Phase 2 Task 1.
 - **B3** legacy-array round-trip fixtures → Task 2 Step 1 (null-owner jagged 2D: empty rows, uneven lengths, cross-row cycle).
 - **B4** applicationSurfaceId restore ordering/atomicity → Phase 2 Task 4 + Phase 3 Task 1 (explicit id arg + two-phase table build/swap). NOT Phase 1 (capture-only).
-- **B5** depth §4 d3d hard-fail → Task 4 (export VMBuiltins_hasNontrivialD3DState + test scalars/drawDepth/models) + depth-verdict.md bare-depth wording fix.
+- **B5** depth §4 d3d hard-fail → Task 4 (extract D3DState to linkable d3d_state.c + `D3DState_hasNontrivial` predicate + test scalars/drawDepth/models) + depth-verdict.md bare-depth wording fix.
 
 ---
 
@@ -254,4 +254,4 @@ Every item below is assigned to a concrete task step. Items belonging to Phases 
 | B2 struct-static two-pass | T2 Step 3 (two-pass) | Phase 2 Task 1 |
 | B3 legacy-array fixtures | T2 Step 1 (null-owner jagged 2D) | — |
 | B4 applicationSurfaceId | — (capture-only) | Phase 2 Task 4 + Phase 3 Task 1 (explicit id + two-phase swap) |
-| B5 d3d hard-fail | T4 Step 1/3 (VMBuiltins_hasNontrivialD3DState) + depth-verdict wording | Phase 3 Task 2 (consume) |
+| B5 d3d hard-fail | T4 Step 1/3 (D3DState_hasNontrivial from d3d_state.c) + depth-verdict wording | Phase 3 Task 2 (consume) |

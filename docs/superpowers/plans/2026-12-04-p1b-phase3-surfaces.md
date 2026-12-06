@@ -55,7 +55,7 @@
 ### Task 2: RNDR chunk — renderer/GPU state
 
 **Files:**
-- Create: `engine/src/snapshot/capture_render.c` (drawColor/Alpha/Font/Halign/Valign, circlePrecision, gmlMatrices[5], currentShader, texFilter, blendFactors, cameraCurrent, drawDepth, legacyTextureCoordinates; backend-independent GPU state where GML-visible; **d3d nontrivial → hard-fail via the Phase-1-exported `VMBuiltins_hasNontrivialD3DState` (B5 carry-forward — checks mode/hidden/write/cull/perspective defaults + drawDepth != 0 + D3DState.models nonempty/recording; the Phase-1 capture already hard-fails this, Phase 3 consumes the same predicate, NOT a re-implementation that omits models/drawDepth)**).
+- Create: `engine/src/snapshot/capture_render.c` (drawColor/Alpha/Font/Halign/Valign, circlePrecision, gmlMatrices[5], currentShader, texFilter, blendFactors, cameraCurrent, drawDepth, legacyTextureCoordinates; backend-independent GPU state where GML-visible; **d3d nontrivial → hard-fail via the Phase-1-extracted `D3DState_hasNontrivial` (d3d_state.c, B5 carry-forward — checks mode/hidden/write/cull/perspective defaults + drawDepth != 0 + D3DState.models nonempty/recording; the Phase-1 capture already hard-fails this, Phase 3 consumes the same predicate, NOT a re-implementation that omits models/drawDepth)**).
 - Modify: `engine/src/snapshot/install.c` (**layer-2: only invoke InstallPlan->installRenderState callback; reapply logic lives in layer-3 capture_render.c; transient state rebuilt not restored**, Neon confirm N3.2)
 - Create: `engine/tests/test_render_state.c`
 
