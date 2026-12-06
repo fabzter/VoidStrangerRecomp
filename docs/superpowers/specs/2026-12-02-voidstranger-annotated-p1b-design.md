@@ -392,7 +392,7 @@ Although not Runner fields, these are mandatory:
 | `vmContext->staticStructs` | S graph mapping | Code index -> static struct identity. Must not be dropped by blind `VM_reset`. |
 | `vmContext->actionRelativeFlag` | S | D&D compatibility state. |
 | `vmContext->nextDynamicVarID` and dynamic `varNameMap` entries | S/D | Names from data.win are immutable; dynamically allocated varIDs must persist or later struct field access can diverge. |
-| `vmContext->currentArrayOwner` | A/X | Execution-only; assert null/irrelevant at boundary. Array owner tokens themselves are serialized on arrays. |
+| `vmContext->currentArrayOwner` | S | **Amended 2026-12-06 (P1 review #6, ruling R6): serialized as a 9-byte null\|u64 token in INST.** Originally A/X ("assert null at boundary"), but vm.c sets it only in VM_create/VM_reset (:3529) and on every BREAK_SETOWNER (:2683), NEVER clearing at script exit/frame end — it is non-null on every real donor frame (f996: 18 arrays carry u64 tokens), so asserting null would hard-fail every capture. Serializing eliminates the risk if a script writes an array before BREAK_SETOWNER after restore. Array owner tokens themselves are also serialized on arrays. |
 | `vmContext->savearefBalance` | A | Must be zero at boundary. |
 | `ip`, `currentCallFrame`, `envStack`, exception state, VM stack | A | Must be empty/quiescent. P1b does not serialize continuation frames. |
 | builtin/code lookup maps, `funcCallCache`, bytecode patching, cross references | D | Rebuilt from data.win/process. |
