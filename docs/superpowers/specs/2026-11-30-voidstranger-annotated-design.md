@@ -187,7 +187,9 @@ fabzter GitHub, same hygiene as predecessor (no game content committed):
 5. Ambient-native presentation wherever feasible; explicit only when needed.
 6. Unannotated gameplay provably identical to the verified baseline runtime at
    all times (pinned-baseline dual-binary engine-regression gate).
-7. Save-state meta-visibility toggle: invisible (default) vs authentic mode.
+7. Save-state meta-visibility: invisible only. *(Amended 2026-12-04: the
+   original invisible-vs-authentic toggle was withdrawn by the owner — P1b
+   §15 D6; authentic dropped.)*
 8. Union-of-experiences completion ledger persisting across rewind branches.
 
 ## Non-goals / anti-goals
@@ -288,6 +290,11 @@ Four are settled here as builder calls; three are owner decisions (open, below).
   the demon court stays quiet — try anything freely. An explicit "authentic
   mode" lets the game detect and react (court judgment on save-scumming) when
   the owner wants that experience. The conflict becomes a feature.
+  **AMENDED 2026-12-04 (owner, P1b §15 D6): `authentic` mode DROPPED.**
+  Invisible is the only mode. Owner: "no, I don't want it, let's drop it" —
+  he expects save states to be undetected by the demon court, which is exactly
+  invisible semantics. The toggle commitment is withdrawn; the dual-store
+  lineage overlay is not implemented. See P1b spec §10/§15 D6.
 - **Q-C. Completion tracking = UNION-OF-EXPERIENCES LEDGER.** A persistent
   external record of everything witnessed across all save-state branches;
   rewinding past an ending does not erase credit for having seen it. Kit-forced
