@@ -31,6 +31,40 @@
 4. **Dirty INI wiped** — invalidation after install destroys serialized dirty state; ordering is teardown-then-install.
 5. **Stuck keys** — SDL edge-trigger: neutralization sequence before N+1 or held-key-release fails.
 
+
+## Phase 1 carry-forward (final whole-branch review triage, 2026-12-07 — binding Phase-2 items)
+
+Phase 1 (serializer core, capture-only) MERGED review-clean: engine vs-p1b 6c1f50a..406f16c (13 commits), Annotated p1b ..5e444e6. M1 gate green (Debug/ASan ctest 10/10, pytest 152/152, comparator 379 rows, leaks 0×4, regression 7/7 frames, restore 13/13, snapdump sample+donor, VSPC C/Python parity). Final review: 0 Critical; all Important fixed in one wave (ROOM finite validation, tile provenance tri-state, fresh evidence). These items were triaged Phase-2-follow-up and MUST be wired into Phase-2 task steps (do not let them die with the Phase-1 workspace):
+
+**Install/restore design (Task 1/4 territory):**
+- Decoded-object ownership handoff API: define explicitly BEFORE install consumes GraphDecoder output; correct graph.h root-string bulk-ownership contract drift (root RValue owned strings are not bulk-freed by the decoder).
+- Restore copy-back must handle owned tile/tilemap copies (tilemapDataOwned/tileElementOwned persist-copies from R11) + rebind borrowed-unmutated to reloaded payloads; wire tileProvenance tri-state (0=borrowed-parsed/1=owned-dynamic/2=owned-persisted-parsed) drives the decision; preserve/rebind stable nonzero editor tile instanceIDs for owned persisted copies (redraw reassociation depends on them).
+- runtime_layer_ownership.c free paths are the SINGLE ownership authority — teardown must route through them.
+- capture_layers broadening symmetry: restore must interpret saved states of currently-non-persistent rooms symmetrically (T4b captures them).
+- B4 (from Phase 0): applicationSurfaceId restore passes the SERIALIZED id explicitly + two-phase table build/swap (already in Task 4 Files).
+- B1/B2 (from Phase 0): teardown uses the graph-walker census (already in Task 1); two-pass static install (already in Task 1).
+
+**Decode/install preflight hardening (early Phase 2):**
+- Donor-bound validation for script/object codeIndex + exact global-scope shape (exactly one proper global-scope struct; do not let the marker bypass closure).
+- Global-scope closure silent normalization → install preflight rejects corrupt artifacts exactly.
+- Owned-STRG decode normalization: install decides reject-vs-accept explicitly.
+- Graph shell-alloc cap-edge negative test (fix landed; precise negative deferred as disproportionate — revisit if decoder API opens).
+- Test hardening: encode-depth negative, mistyped-kind negative (379-row comparator covers the omission risk meanwhile).
+
+**Harness/evidence hygiene:**
+- Donor end-to-end test: add semantic richness floor (instanceCount>0, GRPH counts, vspc present, savedRoomCount) + hard-fail (not skip) when Release binary missing/stale in gate mode.
+- Preflight error-code taxonomy: INCONSISTENT_STATE vs QUIESCENCE flattened at top level — correct before install automation consumes it.
+- fetch_chunk-style stale diagnostics: pattern fixed in T4b wave; audit remaining bool-only APIs for reason channels.
+- Oracle boundary DOCUMENTED: artifact bytes are NOT cross-run deterministic (host-measured fps/fpsReal are spec-mandated S state); correctness comparisons use DIGS/normalized projections ONLY. Host jid is non-semantic — rebind/recompute on install, never authoritative; confirm DIGS excludes/normalizes it.
+- Non-POSIX temp-file race: SlotStore/concurrent writers need unique temp names + serialized commit ownership (single-CLI Phase-1 capture was accepted).
+- T5-path-guard durable ctest regression (Phase-0 carry): add when the guard is generalized.
+- find_strg_index O(strings×STRG): measure against the 250ms capture budget with real donor data before optimizing.
+- Evidence bundles: capture summary lines self-containedly (pytest "N passed", comparator "N mutations passed"); note macOS leaks "not debuggable" limitation explicitly (ASan is primary memory evidence).
+
+**Engine debt (NOT Phase 2 scope):** ED-1 nested-dispatch shared-scratch hazard filed in VoidStrangerRecomp docs/engine-debt.md — route to engine maintenance.
+
+**Phase-1 interfaces Phase 2 consumes:** Runner_captureSemantic/vssnap_write_semantic/vssnap_read_semantic(path, const DataWin*)/SemanticSnapshot_free (capture_semantic.h); GraphEncoder/GraphDecoder/GraphWalker (graph.h; GRPH-first decode by fourcc, global closure +1 structInstances/+0 statics/0 globalScope); session/vssnap.py validate() (C-parity strict, UTF-8 byte caps) — SlotStore commit gate; snapdump JSON (never authoritative); VSSNAP1 10-chunk Phase-1 reader (exactly-10 strict subset; Phase 3/4 chunks require schema evolution per §3.4).
+
 ---
 
 ### Task 1: Ordered teardown/install + cache rebuilds (engine)
