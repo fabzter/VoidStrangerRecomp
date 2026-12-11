@@ -68,9 +68,9 @@
 ### Task 3: Tilemap copy-back + persistent inactive rooms
 
 **Files:**
-- Modify: `engine/src/snapshot/capture_layers.c` (ROOM: **full tileElement + tilemapData payloads ALREADY captured in Phase 1 (ruling R7) — this task does NOT add capture; it focuses on the RESTORE side: copy-back identity rules, borrowed-element rebind validation, lazy-room payload reload, and the persistent-room tilemap oracle.** Synced 2026-12-06 with Phase 1 rev2 R7, review #13 confirmation).
-- Modify: `engine/src/snapshot/install.c` (copy-back identity rules, rebind validation)
-- Modify: `engine/src/data_win.c` + `engine/src/runner.c` (lazy-room payload reload plumbing for restored persistent rooms — Neon #13.6)
+- Modify: `engine/src/snapshot/capture_layers.c` (ROOM: **full tileElement + tilemapData payloads ALREADY captured in Phase 1 (ruling R7) — this task does NOT add capture; it focuses on the RESTORE-side oracle: the persistent-room tilemap oracle + rebind-validation evidence.** Synced 2026-12-06 with Phase 1 rev2 R7, review #13 confirmation).
+- Modify: `engine/src/snapshot/install.c` (Phase-3-specific rebind validation evidence only — the copy-back identity rules themselves are Phase 2 scope)
+- **`DataWin_loadRoomPayload` reload plumbing (`data_win.c`/`runner.c`) is NOT this task's scope: ownership lives in Phase 2 Task 1 (reconciliation R8b, deduplicated 2026-12-11) — Phase 3 CONSUMES the Phase-2 reload path; do not reimplement it here.**
 - Create: `engine/tests/test_tilemap_persistent.c`
 
 - [ ] **Step 1: Failing test:** fixture mutates a tile in a persistent room while INACTIVE, captures, restores → mutation survives; borrowed tiles rebind to correct room payload; lazy-unloaded room payload reloads; layer draw order exact.
