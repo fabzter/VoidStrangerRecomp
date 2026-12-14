@@ -453,6 +453,8 @@ For the GL surface table serialize:
 
 Native FBO/texture/depth handles are never serialized. Restore recreates slots at the same numeric ids, preserving tombstones because ids are monotonically increasing append-only indexes in the GL backend. Then it uploads pixels through `GLCommon_surfaceSetPixels` ONLY — never `surfaceUploadPixels`, which skips the Y-flip/batch-flush/binding-restore (verified gl_common.c:417-454, Neon r1 #8.6) — and validates dimensions. Capture asserts `dataWin->sprt.count == gl->originalSpriteCount` (and tpag/txtr unchanged) so dynamic sprite creation cannot silently corrupt restore (Neon r1 #16.2).
 
+*(Amended 2026-12-14, controller ruling post Phase-3 review: the "uploads pixels through `GLCommon_surfaceSetPixels` ONLY" phrasing is superseded — pixel upload happens INSIDE the backend `installSurfaceTable` implementation through a shared Y-flip-correct helper extracted from `GLCommon_surfaceSetPixels`, after each new FBO passes framebuffer-status validation and BEFORE the old table is destroyed. `GLCommon_surfaceSetPixels` is the wrong vehicle at install time because it targets the live table and cannot participate in the atomic swap. The never-`surfaceUploadPixels` constraint stands unchanged. Capture-side count assertions extended: exact texture/sprite/tpag/txtr/font count invariants enforced via a `validateStaticAssetCounts` vtable hook plus `originalFontCount` recorded in data_win.)*
+
 Depth-buffer content is initially excluded as non-color implementation state, because GML surface semantics in this game are color-surface semantics and depth is cleared/rebuilt by draw passes. This is a spike question: if any donor shader/3D path can observe stale depth across a frame boundary, color-only restore is insufficient. Current scan gives no 3D evidence.
 
 ### 6.2 Renderer state
@@ -460,6 +462,8 @@ Depth-buffer content is initially excluded as non-color implementation state, be
 Serialize renderer-base mutable state:
 
 `drawColor`, `drawAlpha`, `drawFont`, `drawHalign`, `drawValign`, `circlePrecision`, `gmlMatrices[5]`, `currentShader`, `texFilter`, `blendFactors`, `cameraCurrent`, `drawDepth`, `legacyTextureCoordinates`.
+
+*(Amended 2026-12-14, controller ruling post Phase-3 review: `blendFactors` is a dead field engine-wide (zero readers/writers) and is dropped from the serialized list; blend state is instead serialized as the canonical GML `bm_*` representation (mode, src/dst factors, alpha, equation) — the engine internally canonicalizes on GML units, converting to GLenums only at `glBlendFunc` call sites. Reference-semantics ruling: `gpu_set_blendmode_ext` NEVER touches the blend equation (reference GameMaker exposes `gpu_set_blendequation` separately; YoYo bug #5496; donor `obj_dancing` Draw event relies on persistent-equation behavior), so the equation is serialized as independent persistent GPU state, not derived from the ext factors.)*
 
 Treat `previousViewMatrix`, `CPortX/Y/W/H`, batch state, current primitive state, host framebuffer binding, and texture objects as frame/transient derived state. Rebuild at next frame.
 
@@ -695,6 +699,8 @@ Implement explicit teardown/install, cache rebuilds, room/persistent-room state,
 ### Phase 3 — surfaces/rendering/time hardening (days 12-15)
 
 Add surface pixel readback/upload (GLCommon_surfaceSetPixels — Y-flip correct; never surfaceUploadPixels), renderer state, tilemap copy-back, fps/fpsReal measurement-window validation. Headless already runs a hidden window with the real GL renderer (loop.c:1666, sdl2.c SDL_WINDOW_HIDDEN) — no new hidden-GL infrastructure is needed. Gate: pixel-identical corpus subset and surface tamper tests. *(Amended 2026-12-04 per Neon review #3/#8.)*
+
+*(Re-baselined 2026-12-14, controller ruling post Phase-3 plan review: the hardened scope — cross-layer schema/Python parity task, atomic install-with-pixels, RNDR chunk, tilemap copy-on-write oracle, pixel-oracle activation plus tamper suite — is estimated at ~10.5 person-days serial single-implementer plus per-task contrarian review cycles, superseding the 4-day window. Per-task estimates live in the Phase-3 implementation plan; Phase 4 audio implementation does not start until M3.)*
 
 ### Phase 4 — audio + segmented recording/control UX (days 15-18)
 

@@ -123,6 +123,9 @@ Dump-timing rule (review #5.2, verified loop.c): P1a's `dumpJsonFrames` (L2318) 
 7. **§15 D9** — F1 debug-key override + filtering wiring; Back-hold+Start-tap chord with edge suppression (r2 #2).
 8. **§15 D1** — dual-pause scope (global.pause AND runner->paused); loop plumbing P2, per-voice audio pause P4 (r2 #5.3/#6).
 9. **§6.1 + §4.5** — SetPixels-only upload; sprt.count assertion; disabledObjects inventory row (r1 #8.6/#16.1/#16.2).
+10. **§6.1** (FILED 2026-12-14, Phase-3 review cycle) — upload-inside-installSurfaceTable supersedes the SetPixels-only phrasing; never-surfaceUploadPixels stands; count assertions extended (validateStaticAssetCounts vtable hook + originalFontCount).
+11. **§6.2** (FILED 2026-12-14) — `blendFactors` dead-field dropped; canonical GML `bm_*` blend representation; `gpu_set_blendmode_ext` never touches the blend equation (reference semantics, YoYo #5496, donor obj_dancing evidence).
+12. **§13 P3** (FILED 2026-12-14) — Phase-3 window re-baselined to ~10.5 person-days serial + per-task contrarian reviews (contrarian r1 F6).
 
 ## Settled decisions (owner, 2026-12-04) and remaining questions
 
