@@ -767,15 +767,32 @@ attempts. When a triggered automatic autosave fails to durably commit —
 capture never started, staged publication failed, or the controller rejected
 the artifact — the trigger is NOT satisfied: the autosave re-arms and retries
 at a quiescent post-frame boundary after 5 s of stepped play, up to 3 retry
-attempts per trigger. A natural trigger (room transition or the 60 s clock)
-during a pending retry starts a fresh trigger with a full retry budget.
-Exhaustion abandons that trigger: the cadence then continues naturally from
-the next room transition or 60 s accumulation, and the abandonment is logged
-as an explicit diagnostic — a skipped autosave is never silent. Restore/load
-commits reset retry state together with the cadence state. This bounded
-retry applies only to the automatic autosave; user-initiated and
-test-control captures keep their own existing one-shot/retry-blocked
-contracts.
+attempts per trigger. A natural trigger during a pending retry starts a
+fresh trigger with a full retry budget. Exhaustion abandons that trigger:
+the cadence then continues naturally from the next room transition or 60 s
+accumulation, and the abandonment is logged as an explicit diagnostic — a
+skipped autosave is never silent. Restore/load commits reset retry state
+together with the cadence state. This bounded retry applies only to the
+automatic autosave; user-initiated and test-control captures keep their own
+existing one-shot/retry-blocked contracts.
+
+Cadence-clock interpretation — CONTROLLER-RESOLVED 2026-12-16 (pending owner
+ratification at closeout; required because the literal first text was
+self-contradictory, as the task-6 review proved): "cadence measures
+successful commits" means the 60 s accumulator resets exactly at a
+successful autosave commit, at a restore/load commit, and at abandonment of
+an exhausted trigger — NEVER at bare trigger detection. The accumulator is
+not reset when a trigger fires, so the next autosave is due 60 s of stepped
+play after the last durable commit regardless of how many failed attempts
+intervened. While a retry is pending the 60 s branch is suppressed (an
+unreset accumulator would otherwise re-fire every frame and refill the
+budget infinitely); consequently the "60 s clock during a pending retry"
+case cannot occur and is vacuous by design — the natural refill during a
+pending retry is the room-transition case only. After abandonment the
+accumulator restarts from zero, giving a quiet accumulation period rather
+than an immediate re-trigger storm. An automatic autosave superseded by a
+committing restore in the same drain is logged explicitly; "never silent"
+admits no exceptions.
 
 ### D3 — Restore latency · OWNER-RESOLVED (calibration, no hard number)
 
