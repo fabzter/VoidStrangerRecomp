@@ -761,6 +761,22 @@ transition and every 60 s of stepped play, whichever comes first; the single
 autosave named-slot pointer is repointed to a new immutable checkpoint
 (pointer model, §14/plan Key Interfaces — never mutates an old record).
 
+Failure semantics — OWNER-RESOLVED 2026-12-16 ("implement bounded retry",
+integration-review finding): cadence measures successful commits, not bare
+attempts. When a triggered automatic autosave fails to durably commit —
+capture never started, staged publication failed, or the controller rejected
+the artifact — the trigger is NOT satisfied: the autosave re-arms and retries
+at a quiescent post-frame boundary after 5 s of stepped play, up to 3 retry
+attempts per trigger. A natural trigger (room transition or the 60 s clock)
+during a pending retry starts a fresh trigger with a full retry budget.
+Exhaustion abandons that trigger: the cadence then continues naturally from
+the next room transition or 60 s accumulation, and the abandonment is logged
+as an explicit diagnostic — a skipped autosave is never silent. Restore/load
+commits reset retry state together with the cadence state. This bounded
+retry applies only to the automatic autosave; user-initiated and
+test-control captures keep their own existing one-shot/retry-blocked
+contracts.
+
 ### D3 — Restore latency · OWNER-RESOLVED (calibration, no hard number)
 
 > "2 seconds is already slugish, but not a let down totaly, while 100 ms is very good"
